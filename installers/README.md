@@ -1,5 +1,7 @@
 # Ting shared service
 
+Last updated: 2026-12-26
+
 Ting runs one daemon per account, started on demand; the installer adds start-at-boot supervision. The first `ting webhook`, WebSocket send, `daemon reconnect` or `daemon start` starts the `ting-daemon` installed beside `ting`, detached and as the calling account, with no sudo or prompt. All that account's `SILICON_HOME` profiles connect through `/var/tmp/silicon-ting/daemon.sock`. The socket is independent of profile and API settings. The installer is optional; run it once per system to start the daemon at boot and restart it after crashes. It does not authenticate any identity.
 
 ```sh
@@ -19,7 +21,20 @@ Invoke-WebRequest https://ting.teamofsilicons.com/install.ps1 -OutFile install-t
 .\install-ting.ps1
 ```
 
-Daemon state lives in the service owner's real `~/.ting-daemon` with private permissions. Session credentials remain in each profile's private `.ting/session.json`. The IPC server verifies the Unix peer's UID, private profile ownership, and the matching session token; profile paths alone confer no authority. Different operating-system users cannot share this service; all profiles belong to its owner account. Releases contain native x86_64 and ARM64 builds for macOS, Linux and Windows.
+## Files and settings
+
+| File | Does |
+| --- | --- |
+| `scripts/install.sh`, `scripts/install.ps1` | The installers. The website serves copies of them from `web/public`, so change both |
+| `scripts/package-apps.py` | Packs a release for Silicon Apps |
+| `scripts/test-prefix-aliases.py` | Tests the real `ting` command against a local test server |
+| [`installers/RELEASING.md`](RELEASING.md) | How to publish a release |
+
+`install.sh` reads `TING_VERSION` (which release, for example `v0.4.0`), `TING_INSTALL_PREFIX` (default `/usr/local`) and `TING_INSTALL_FROM_SOURCE=1` (build it here instead of downloading). Raise the default version in both installers with every release.
+
+## Data and behaviour
+
+How the daemon works inside is in [its own README](../crates/ting-daemon/README.md). Daemon state lives in the service owner's real `~/.ting-daemon` with private permissions. Session credentials remain in each profile's private `.ting/session.json`. The IPC server verifies the Unix peer's UID, private profile ownership, and the matching session token; profile paths alone confer no authority. Different operating-system users cannot share this service; all profiles belong to its owner account. Releases contain native x86_64 and ARM64 builds for macOS, Linux and Windows.
 
 The Linux release binaries require glibc 2.39 or newer, as provided by Ubuntu 24.04. For older distributions, build from source using the installation command above. Linux service registration requires systemd; on-demand start does not.
 
