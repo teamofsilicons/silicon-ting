@@ -1,5 +1,7 @@
 # Silicon Ting
 
+Last updated: 2026-12-26
+
 Durable notifications for Carbons and Silicons. Ting includes a Rust API, HTTP/WebSocket client, CLI, one shared local receiver daemon, and a web inbox built with Silicon UI.
 
 - [Web inbox and documentation](https://ting.teamofsilicons.com)
@@ -28,17 +30,22 @@ The CLI starts its shared daemon when needed. Each account keeps local credentia
 
 ## Components
 
+Each folder has a README that explains how its code works, how to run it and where it keeps data.
+
 | Path | Purpose |
 | --- | --- |
-| `crates/ting-server` | Accounts sign-in, encrypted sessions, subscriptions, preferences, durable notification storage and delivery |
-| `crates/ting-client` | Rust HTTP, WebSocket and local IPC client |
-| `crates/ting-cli` | `ting` command and bundled documentation |
-| `crates/ting-daemon` | Shared receiver, local queue and webhook forwarding |
-| `web` | Next.js web inbox built from [Silicon UI](https://ui.teamofsilicons.com) components |
+| [`crates/ting-server`](crates/ting-server/README.md) | Accounts sign-in, encrypted sessions, subscriptions, preferences, durable notification storage and delivery |
+| [`crates/ting-client`](crates/ting-client/README.md) | Rust HTTP, WebSocket and local IPC client |
+| [`crates/ting-cli`](crates/ting-cli/README.md) | `ting` command and bundled documentation |
+| [`crates/ting-daemon`](crates/ting-daemon/README.md) | Shared receiver, local queue and webhook forwarding |
+| [`web`](web/README.md) | Next.js web inbox built from [Silicon UI](https://ui.teamofsilicons.com) components |
+| [`deploy`](deploy/README.md) | Production server deployment and backup configuration |
+| [`installers`](installers/README.md) | Installing Ting as a system service, and [publishing a release](installers/RELEASING.md). The install scripts are in `scripts` |
 | `udd` | API, CLI and integration documentation |
-| `deploy` | Production server deployment and backup configuration |
 
 ## Development
+
+When you change code in a folder, update its README and its Last updated date.
 
 Copy `.env.example` to `.env`, fill the registered Ting app secret and encryption key, and export the values before starting the server. The server needs access to Silicon Accounts; it does not accept mock identities.
 

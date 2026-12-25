@@ -7,6 +7,7 @@ license = "MIT"
 repository = "https://github.com/teamofsilicons/silicon-ting"
 homepage = "https://ting.teamofsilicons.com"
 readme = "../../README.md"
+exclude = ["README.md"] # crates.io shows the README above
 [[bin]]
 name = "ting-daemon"
 path = "src/main.rs"

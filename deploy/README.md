@@ -1,5 +1,33 @@
 # Backend deployment
 
+Last updated: 2026-12-26
+
+Everything that puts the [Ting server](../crates/ting-server/README.md) on its AWS computer: the setup of that computer, the web gateway in front, the installer with rollback, and the backups. People with AWS access run it by hand. A merge to `main` does not deploy the backend.
+
+| File | Does |
+| --- | --- |
+| `stack.yaml` | Describes the AWS parts: one ARM64 computer, its fixed address, the runtime secret and the storage for backups |
+| `github-release.py` | The normal way to deploy: installs a backend archive that GitHub built |
+| `deploy.py` | The other way: installs a server and a Caddy that you built yourself |
+| `install.sh` | Runs on the server. Takes a snapshot of the databases, switches the version, checks it, and goes back if the check fails |
+| `Caddyfile`, `caddy.service` | The web gateway. It handles HTTPS, passes the API to the server on port 8080 and gets the pages from Vercel |
+| `ting-server.service` | Runs the server as the user `ting` and restarts it after a crash |
+| `backup.py`, `ting-backup.*` | The hourly backup |
+
+On the server, the databases are in `/var/lib/ting`, the versions in `/opt/ting/releases`, and the settings in `/etc/ting/runtime.env`.
+
+## Things that surprise people
+
+- The installer writes `/etc/ting/runtime.env` from the runtime secret. A change to the secret works only after the next installation, and changes made by hand on the server are lost.
+- When a new version fails its check, the databases also go back to the snapshot. Anything that arrived in between is kept only in the snapshot's `failed/` folder.
+- Backups are deleted after 7 days.
+- A backup of the sign-ins is useless without the encryption key from the runtime secret.
+- There is no SSH. Commands reach the server through AWS SSM.
+
+To check the gateway file after a change, run `caddy validate --config deploy/Caddyfile --adapter caddyfile`.
+
+## Deploy a version
+
 The backend workflow builds the ARM64 server inside Amazon Linux 2023, matching production's glibc. It separately builds the official Caddy commit and Go version pinned in `caddy-build.json`. The archive includes source provenance, licenses, configuration, services and SHA256SUMS.
 
 Commit the release source, then push its backend tag:
