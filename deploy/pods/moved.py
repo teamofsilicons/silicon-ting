@@ -14,14 +14,14 @@ PEOPLE = ["c:ada", "c:ben", "si:scout"]
 TEXT = {"text": "Grüße 👋", "deep": [{"a": None, "b": 1.5, "c": 12345678901234567890}], "nul": "a\u0000b"}
 
 
-def seen(people):
+def seen(people, alone=False):
     """Everything that people and apps can read, apart from connections."""
     everything = {}
     for person, token in people.items():
         read = lambda path: want(call("GET", path, token=token), 200)
         everything[person] = {
             "me": read("/v1/me").body,
-            "inbox": inbox(token),
+            "inbox": inbox(token, alone=alone),
             "subscriptions": read("/v1/subscriptions?limit=100")["items"],
             "preferences": read("/v1/preferences?limit=100")["items"],
             "schedule": read("/v1/silent-schedule").body,
@@ -72,8 +72,8 @@ def fill():
     ok("sign-ins, subscriptions, preferences, a schedule, a webhook and 128 tings at the old server")
 
 
-def the_same(state):
-    now = seen(state["people"])
+def the_same(state, alone=False):
+    now = seen(state["people"], alone)
     for who, before in state["seen"].items():
         for what, rows in before.items() if isinstance(before, dict) else [("list", before)]:
             after = now[who][what] if isinstance(before, dict) else now[who]
@@ -86,7 +86,7 @@ def the_same(state):
 def practice():
     with open(STATE) as f:
         state = json.load(f)
-    the_same(state)
+    the_same(state, alone=True)
     receiver = Receiver(state["people"]["c:ada"], state["hook"])
     time.sleep(6)
     check(receiver.attached and not receiver.order, "a practice copy sends nothing", receiver.live.events)
