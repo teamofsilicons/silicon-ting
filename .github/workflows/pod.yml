@@ -1,0 +1,31 @@
+name: Pod
+
+# Tests the backend against Postgres, builds its image and runs two copies of it next to each other. Nothing is uploaded.
+on:
+  push:
+    branches: [next/pods]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pod-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pod:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Backend and move-data tests
+        run: bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server -p silicon-ting-move-data
+      - name: Two copies of the image, and every API call
+        run: bash deploy/pods/two-copies.sh
