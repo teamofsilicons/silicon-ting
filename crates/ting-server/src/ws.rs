@@ -300,8 +300,6 @@ impl Worker {
                     app.store.attach_receiver_session(&mut tx, &rid, &p).await
                 })?;
                 self.renewed(&p);
-                // The database wake can race the listener during a restart.
-                self.me.wake.notify_one();
                 json!({"op":"subscribed","session_id":rid,"for":p.id,"webhook_ids":ids})
             }
             "watch_inbox" => {

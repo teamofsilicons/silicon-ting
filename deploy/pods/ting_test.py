@@ -277,31 +277,35 @@ class Receiver:
     def __init__(self, token, hook=None, pick=lambda: 1):
         self.token, self.hook, self.pick = token, hook, pick
         self.order, self.times, self.breaks, self.stopping = [], {}, [], False
+        self.lifecycle = threading.Lock()
         self.live = None
         self.connect()
         threading.Thread(target=self.keep, daemon=True).start()
 
     def connect(self):
-        outer = self
+        with self.lifecycle:
+            if self.stopping:
+                return
+            outer = self
 
-        class Taking(Live):
-            def received(self, event):
-                if event.get("webhook_id") and event["op"] in ("tings", "silent_digest"):
-                    ids = [t["id"] for t in event["tings"]]
-                    for t in event["tings"]:
-                        outer.times[t["id"]] = outer.times.get(t["id"], 0) + 1
-                        if outer.times[t["id"]] == 1:
-                            outer.order.append(t)
-                    for kind in ("delivery", "read"):
-                        self.say("ack", webhook_id=event["webhook_id"], message_ids=ids, kind=kind)
+            class Taking(Live):
+                def received(self, event):
+                    if event.get("webhook_id") and event["op"] in ("tings", "silent_digest"):
+                        ids = [t["id"] for t in event["tings"]]
+                        for t in event["tings"]:
+                            outer.times[t["id"]] = outer.times.get(t["id"], 0) + 1
+                            if outer.times[t["id"]] == 1:
+                                outer.order.append(t)
+                        for kind in ("delivery", "read"):
+                            self.say("ack", webhook_id=event["webhook_id"], message_ids=ids, kind=kind)
 
-        self.live = Taking(self.pick())
-        answer = self.live.ask("subscribe", session_token=self.token, webhook_ids=[])
-        check(answer["op"] == "subscribed", "sign in on the connection", answer)
-        if self.hook is None:
-            made = call("POST", "/v1/webhooks", {"receiver_id": self.live.id}, self.token, 3 - self.live.copy, {"Idempotency-Key": key()})
-            self.hook = want(made, 201)["id"]
-        self.attached = self.attach()
+            self.live = Taking(self.pick())
+            answer = self.live.ask("subscribe", session_token=self.token, webhook_ids=[])
+            check(answer["op"] == "subscribed", "sign in on the connection", answer)
+            if self.hook is None:
+                made = call("POST", "/v1/webhooks", {"receiver_id": self.live.id}, self.token, 3 - self.live.copy, {"Idempotency-Key": key()})
+                self.hook = want(made, 201)["id"]
+            self.attached = self.attach()
 
     def attach(self):
         return self.live.ask("subscribe", session_token=self.token, webhook_ids=[self.hook])["op"] == "subscribed"
@@ -313,6 +317,8 @@ class Receiver:
                 if self.live.closed:
                     if not self.breaks or self.breaks[-1][0] is not self.live:
                         self.breaks.append((self.live, self.live.close_code))
+                    if self.stopping:
+                        return
                     self.connect()
                 elif not self.attached:
                     time.sleep(1)
@@ -322,7 +328,8 @@ class Receiver:
 
     def stop(self):
         self.stopping = True
-        self.live.close()
+        with self.lifecycle:
+            self.live.close()
 
 
 class Balancer:
