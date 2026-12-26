@@ -2,6 +2,8 @@
 
 Last updated: 2026-12-26
 
+> This is the server that runs today, with SQLite. The backend in this branch needs Postgres and runs as [pods](pods/README.md), so do not install it with the files on this page.
+
 Everything that puts the [Ting server](../crates/ting-server/README.md) on its AWS computer: the setup of that computer, the web gateway in front, the installer with rollback, and the backups. People with AWS access run it by hand. A merge to `main` does not deploy the backend.
 
 | File | Does |

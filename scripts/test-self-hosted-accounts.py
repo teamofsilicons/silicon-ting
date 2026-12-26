@@ -2,7 +2,9 @@
 """A company runs its own Silicon Accounts and points Ting at it with one CLI setting.
 
 Runs the real `ting` and `ting-server` against local stand-ins for Silicon Accounts. No real
-credentials, and nothing leaves this computer.
+credentials, and nothing leaves this computer. It needs an empty Postgres in DATABASE_URL:
+
+    bash deploy/pods/with-postgres.sh python3 scripts/test-self-hosted-accounts.py
 """
 import base64
 import http.server
@@ -19,6 +21,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug"
 SECRET = "company-app-secret"
 ALICE = {"uuid": "00000000-0000-4000-8000-000000000001", "id": "c:alice", "kind": "carbon", "status": "active"}
 
@@ -104,15 +107,16 @@ class Ting:
         self.process = None
 
     def cli(self, *args, ok=True, env=None):
-        done = subprocess.run([ROOT / "target/debug/ting", "--json", *args], env=self.env | (env or {}), capture_output=True, text=True, timeout=40)
+        done = subprocess.run([TARGET / "ting", "--json", *args], env=self.env | (env or {}), capture_output=True, text=True, timeout=40)
         assert (done.returncode == 0) == ok, (args, done.stdout, done.stderr)
         return json.loads(done.stdout if ok else done.stderr)
 
     def start(self, *flags):
         self.stop()
-        env = self.env | {"TING_BIND": f"127.0.0.1:{self.port}", "TING_DATABASE_PATH": str(self.home / "ting.sqlite"),
+        env = self.env | {"TING_BIND": f"127.0.0.1:{self.port}", "TING_DRAIN_SECONDS": "0",
                           "TING_ENCRYPTION_KEY": "00" * 32, "TING_ACCOUNTS_APP_SECRET": SECRET, "RUST_LOG": "info"}
-        self.process = subprocess.Popen([ROOT / "target/debug/ting-server", *flags], env=env, stdout=subprocess.DEVNULL)
+        subprocess.run([TARGET / "ting-server", "migrate"], env=env, stdout=subprocess.DEVNULL, check=True)
+        self.process = subprocess.Popen([TARGET / "ting-server", *flags], env=env, stdout=subprocess.DEVNULL)
         for _ in range(100):
             try:
                 return urllib.request.urlopen(f"{self.url}/healthz", timeout=2).read()
@@ -206,7 +210,7 @@ def main():
             print("ok  changing back restores the sign-in and the inbox")
 
             assert ting.cli("config", "set", "accounts-backend-url", "http://accounts.example.com", ok=False)["error"]["code"] == "invalid_input"
-            old = subprocess.run([ROOT / "target/debug/ting-server"], env=ting.env | {"TING_ACCOUNTS_URL": company.url}, capture_output=True, text=True, timeout=10)
+            old = subprocess.run([TARGET / "ting-server"], env=ting.env | {"TING_ACCOUNTS_URL": company.url}, capture_output=True, text=True, timeout=10)
             assert old.returncode and "SILICON_ACCOUNTS_BACKEND_URL" in old.stderr, old
             assert ting.cli("config", "unset", "accounts-backend-url")["source"] == "default"
             print("ok  plain HTTP and removed names are refused, and unset returns to the default")
