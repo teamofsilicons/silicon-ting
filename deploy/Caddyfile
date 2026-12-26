@@ -7,19 +7,8 @@
         -Server
     }
 }
+# The backend only. Pages are served by Vercel at their own address and never pass through here.
 backend.ting.teamofsilicons.com {
     import secure_headers
     reverse_proxy 127.0.0.1:8080
-}
-ting.teamofsilicons.com {
-    import secure_headers
-    @api path /v1/*
-    handle @api {
-        reverse_proxy 127.0.0.1:8080
-    }
-    handle {
-        reverse_proxy https://silicon-ting.vercel.app {
-            header_up Host silicon-ting.vercel.app
-        }
-    }
 }

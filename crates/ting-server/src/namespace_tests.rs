@@ -269,14 +269,20 @@ async fn real_cli_alias_registration_preferences_and_history() -> anyhow::Result
 async fn cli(
     binary: &str,
     home: &std::path::Path,
-    url: &str,
+    (url, accounts): (&str, &str),
     args: &[&str],
     stdin: &str,
 ) -> anyhow::Result<Value> {
     use tokio::io::AsyncWriteExt;
     let mut child = tokio::process::Command::new(binary)
         .env("SILICON_HOME", home)
-        .args(["--api-url", url, "--json"])
+        .args([
+            "--ting-backend-url",
+            url,
+            "--accounts-backend-url",
+            accounts,
+            "--json",
+        ])
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -303,6 +309,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         .route("/v1/accounts/{account}", get(|| async { Json(account()) }))
         .route("/v1/apps/{app}/authors", get(fixture_authors));
     let (upstream, fixture_task) = spawn(fixture).await?;
+    let accounts = upstream.clone();
     let directory = Directory::new();
     let path = directory.database();
     let config = Config {
@@ -622,7 +629,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
             cli(
                 binary,
                 &home.0,
-                &url,
+                (&url, &accounts),
                 &["login", "--token-stdin"],
                 "slt_fixture_cli\n"
             )
@@ -632,7 +639,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         let registered = cli(
             binary,
             &home.0,
-            &url,
+            (&url, &accounts),
             &[
                 "types",
                 "register",
@@ -653,7 +660,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
             cli(
                 binary,
                 &home.0,
-                &url,
+                (&url, &accounts),
                 &[
                     "types",
                     "update",
@@ -673,7 +680,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
             cli(
                 binary,
                 &home.0,
-                &url,
+                (&url, &accounts),
                 &[
                     "preferences",
                     "set",
@@ -694,7 +701,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         cli(
             binary,
             &home.0,
-            &url,
+            (&url, &accounts),
             &[
                 "sent",
                 "list",
@@ -711,7 +718,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         let history = cli(
             binary,
             &home.0,
-            &url,
+            (&url, &accounts),
             &[
                 "sent",
                 "list",

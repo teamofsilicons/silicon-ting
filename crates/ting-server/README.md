@@ -39,7 +39,7 @@ There is no OpenAPI file. [api.md](../../udd/api.md) is the full contract.
 | Address | Does |
 | --- | --- |
 | `GET /healthz` | Says that the server runs, and its version |
-| `GET /v1/accounts` | Public facts for clients, such as the app ID and documentation address |
+| `GET /v1/accounts` | Public facts for clients, such as the app ID and which Accounts this server uses |
 | `GET /v1/session/login`, `GET /v1/session/callback` | Browser sign-in through Accounts |
 | `POST` or `DELETE /v1/session` | Sign in with a short-lived token, sign out |
 | `GET /v1/me` | Who is signed in |
@@ -63,23 +63,29 @@ cargo run -p silicon-ting-server
 ```sh
 cargo test -p silicon-ting-server
 python3 scripts/test-prefix-aliases.py
+python3 scripts/test-self-hosted-accounts.py
 ```
 
-The tests start their own stand-ins for Accounts and Apps and need no real secrets. The second command also uses the real `ting` program.
+The tests start their own stand-ins for Accounts and Apps and need no real secrets. The two scripts also use the real `ting` program. The last one checks that one setting moves Ting to another Accounts.
 
 ## Settings and addresses
 
-All settings are environment variables, read in `Config::env` in `src/main.rs`. The default addresses are there too.
+Every address comes from its flag, then its environment variable, then the setting saved with `ting config set`, then the default. The defaults are in [`endpoints.rs`](../ting-client/src/endpoints.rs). The server writes to its log which one it chose.
+
+| Flag and saved setting | Environment variable | Address of |
+| --- | --- | --- |
+| `ting-backend-url` | `SILICON_TING_BACKEND_URL` | This server, used for the sign-in return address |
+| `ting-url` | `SILICON_TING_URL` | The website. It must be exactly what the browser shows, `http://127.0.0.1:3000` with `npm run dev` |
+| `accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | Silicon Accounts. A company with its own Accounts changes only this one |
+| `apps-backend-url` | `SILICON_APPS_BACKEND_URL` | Silicon Apps |
+
+The other settings are environment variables, read in `Config::load` in `src/main.rs`:
 
 | Setting | Does |
 | --- | --- |
 | `TING_BIND` | Where to listen. Default `127.0.0.1:8080` |
 | `TING_DATABASE_PATH` | The main database file. Default `ting.sqlite` |
-| `TING_PUBLIC_ORIGIN` | Required. This server's own public address, used for the sign-in return address |
-| `TING_FRONTEND_ORIGIN` | The website's address. It must be exactly what the browser shows, `http://127.0.0.1:3000` with `npm run dev` |
 | `TING_BROWSER_ORIGINS` | Other websites that may call this server from a browser, separated by commas |
-| `TING_DOCS_URL` | Required. The documentation address given to clients |
-| `TING_ACCOUNTS_URL`, `TING_APPS_URL` | Silicon Accounts and Silicon Apps |
 | `TING_ACCOUNTS_APP_SECRET` | Required secret. Proves to Accounts that this is Ting |
 | `TING_ACCOUNTS_WEBHOOK_SECRET` | Secret that checks events from Accounts |
 | `TING_ENCRYPTION_KEY` | Required secret: 32 random bytes as 64 hexadecimal characters |
@@ -95,6 +101,9 @@ Notifications are kept for three months, or one month when they are read or were
 
 ## Things that surprise people
 
+- The sign-in page is read from Accounts (`/.well-known/openid-configuration`), not from a setting.
+- A sign-in works only with the Accounts it came from. After a change of Accounts people sign in again, and changing back makes the old sign-ins work.
+- The server does not start while an old setting such as `TING_ACCOUNTS_URL` is still there. The message names the new one.
 - Run one server per database. The order of writes is kept by a lock inside the program.
 - Nearly every request asks Accounts. When Accounts is down, people get "retry shortly" and stay signed in.
 - A blocked notification gets status 202 with `"status":"blocked"`, not an error.

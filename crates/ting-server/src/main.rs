@@ -20,6 +20,9 @@ use axum::{
 use error::{Error, Result};
 use serde_json::{Value, json};
 use std::{env, sync::Arc};
+use ting_client::endpoints::{
+    ACCOUNTS_BACKEND, APPS_BACKEND, Endpoint, Saved, TING_BACKEND, TING_PAGES, refuse_removed_names,
+};
 use tokio::sync::{Mutex, Notify};
 use validation as v;
 
@@ -39,17 +42,39 @@ pub struct Config {
     pub docs_url: String,
     pub rust_package: String,
 }
+/// The addresses this server uses; see `ting_client::endpoints` for how each one is chosen.
+const ADDRESSES: [&Endpoint; 4] = [&TING_BACKEND, &TING_PAGES, &ACCOUNTS_BACKEND, &APPS_BACKEND];
+fn command() -> clap::Command {
+    clap::Command::new("ting-server")
+        .about(
+            "The Ting backend. Secrets and storage are set in the environment; see .env.example.",
+        )
+        .version(env!("CARGO_PKG_VERSION"))
+        .args(ADDRESSES.map(|endpoint| {
+            clap::Arg::new(endpoint.name)
+                .long(endpoint.name)
+                .value_name("URL")
+                .help(format!(
+                    "Overrides {}, then `ting config set {}`, then {}",
+                    endpoint.env, endpoint.name, endpoint.default
+                ))
+        }))
+}
 impl Config {
-    fn env() -> anyhow::Result<Self> {
+    fn load(flags: &clap::ArgMatches, saved: &Saved) -> anyhow::Result<Self> {
         fn required(k: &str) -> anyhow::Result<String> {
             let s = env::var(k).map_err(|_| anyhow::anyhow!("{k} is required"))?;
             anyhow::ensure!(!s.is_empty(), "{k} must not be empty");
             Ok(s)
         }
-        let public_origin = browser_origin(&required("TING_PUBLIC_ORIGIN")?)?;
-        let frontend_origin = browser_origin(
-            &env::var("TING_FRONTEND_ORIGIN").unwrap_or_else(|_| public_origin.clone()),
-        )?;
+        let address = |endpoint: &Endpoint| -> anyhow::Result<String> {
+            let flag = flags.get_one::<String>(endpoint.name).map(String::as_str);
+            let address = endpoint.resolve(flag, saved)?;
+            tracing::info!(name=endpoint.name,url=%address.url,source=address.source,"address");
+            Ok(address.url)
+        };
+        let public_origin = address(&TING_BACKEND)?;
+        let frontend_origin = address(&TING_PAGES)?;
         let browser_origins =
             browser_origins(&env::var("TING_BROWSER_ORIGINS").unwrap_or_default())?;
         Ok(Self {
@@ -58,17 +83,15 @@ impl Config {
             )?,
             database_path: env::var("TING_DATABASE_PATH").unwrap_or("ting.sqlite".into()),
             encryption_key: required("TING_ENCRYPTION_KEY")?,
-            accounts_url: env::var("TING_ACCOUNTS_URL")
-                .unwrap_or_else(|_| "https://accounts.teamofsilicons.com".into()),
+            accounts_url: address(&ACCOUNTS_BACKEND)?,
             accounts_app_id: "ting".into(),
             accounts_app_secret: required("TING_ACCOUNTS_APP_SECRET")?,
-            apps_url: env::var("TING_APPS_URL")
-                .unwrap_or_else(|_| "https://apps.teamofsilicons.com".into()),
+            apps_url: address(&APPS_BACKEND)?,
+            docs_url: format!("{frontend_origin}/docs"),
             frontend_origin,
             public_origin,
             browser_origins,
             repository_url: "https://github.com/teamofsilicons/silicon-ting".into(),
-            docs_url: required("TING_DOCS_URL")?,
             rust_package: "silicon-ting-client".into(),
         })
     }
@@ -111,7 +134,9 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .json()
         .init();
-    let config = Config::env()?;
+    let flags = command().get_matches();
+    refuse_removed_names()?;
+    let config = Config::load(&flags, &Saved::load()?)?;
     let auth = auth::Auth::new(&config)?;
     let store = store::Store::open(&config.database_path, &config.type_prefix_aliases)?;
     let app = Arc::new(App {
@@ -385,6 +410,9 @@ async fn http(
                     "Content-Type,Authorization,Idempotency-Key,X-Ting-Timezone",
                 ),
             );
+            // The site calls from its own address, so browsers ask before most requests.
+            r.headers_mut()
+                .insert("Access-Control-Max-Age", HeaderValue::from_static("600"));
         }
         return Ok(r);
     }
@@ -427,11 +455,11 @@ async fn http(
     if path == "accounts" && method == Method::GET {
         return Ok(response(
             200,
-            json!({"app_id":app.config.accounts_app_id,"api_version":"v1","repository_url":app.config.repository_url,"docs_url":app.config.docs_url,"rust_package":app.config.rust_package}),
+            json!({"app_id":app.config.accounts_app_id,"accounts_backend_url":app.config.accounts_url,"api_version":"v1","repository_url":app.config.repository_url,"docs_url":app.config.docs_url,"rust_package":app.config.rust_package}),
         ));
     }
     if path == "session/login" && method == Method::GET {
-        return browser_login(&app, &f);
+        return browser_login(&app, &f).await;
     }
     if path == "session/callback" && method == Method::GET {
         return browser_callback(&app, &headers, &f).await;
@@ -897,7 +925,7 @@ fn session_cookie(session: &Value) -> Result<HeaderValue> {
     HeaderValue::from_str(&format!("ting_session={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={remaining}; Expires={}",expiry.with_timezone(&chrono::Utc).format("%a, %d %b %Y %H:%M:%S GMT")))
         .map_err(|_| Error::unavailable("Invalid session cookie."))
 }
-fn browser_login(app: &App, f: &Value) -> Result<Response> {
+async fn browser_login(app: &App, f: &Value) -> Result<Response> {
     use base64::Engine;
     use sha2::Digest;
     v::fields(f, &["next", "identity_kind", "popup_nonce"], &[])?;
@@ -923,13 +951,9 @@ fn browser_login(app: &App, f: &Value) -> Result<Response> {
         verifier: auth::secret(),
         popup_nonce: popup_nonce.map(str::to_owned),
     };
+    let mut target = app.auth.sign_in_page().await?;
     let state = app.store.login_attempt(&serde_json::to_string(&attempt)?)?;
     let callback = format!("{}/v1/session/callback", app.config.public_origin);
-    let mut target = url::Url::parse(&format!(
-        "{}/authorize",
-        app.config.accounts_url.trim_end_matches('/')
-    ))
-    .map_err(|_| Error::unavailable("Invalid Accounts configuration."))?;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest(attempt.verifier.as_bytes()));
     target
@@ -995,7 +1019,7 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
         let mut r = StatusCode::SEE_OTHER.into_response();
         r.headers_mut().insert(
             "Location",
-            HeaderValue::from_str(&attempt.next)
+            HeaderValue::from_str(&format!("{}{}", app.config.frontend_origin, attempt.next))
                 .map_err(|_| Error::invalid("Invalid redirect."))?,
         );
         r

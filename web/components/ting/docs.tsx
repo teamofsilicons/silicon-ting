@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { ArrowRight, ExternalLink, Zap } from 'lucide-react';
+import type { Links } from '@/lib/endpoints';
 import { CodeBlock } from './code-block/code-block';
 import { ButtonLink, PageHeading, TextLink } from './ui';
 import styles from './pages.module.css';
@@ -14,19 +14,16 @@ const sendExample = `{
   "key": "<unique-event-key>"
 }`;
 
-export function DocsPage() {
-  // Prerendered pages do not know which host serves them, so the installer URL follows the visitor's origin once it loads.
-  const [origin, setOrigin] = useState('https://ting.teamofsilicons.com');
-  useEffect(() => { setOrigin(location.origin); }, []);
+export function DocsPage({ links }: { links: Links }) {
   return <>
-    <PageHeading eyebrow="Good things are easy to connect" title="Make yourself heard" text="From your first ting to your next integration." action={<ButtonLink href="https://developers.teamofsilicons.com" target="_blank" rel="noreferrer">Developer portal<ExternalLink size={15} aria-hidden="true" /></ButtonLink>} />
+    <PageHeading eyebrow="Good things are easy to connect" title="Make yourself heard" text="From your first ting to your next integration." action={<ButtonLink href={links.developers} target="_blank" rel="noreferrer">Developer portal<ExternalLink size={15} aria-hidden="true" /></ButtonLink>} />
     <div className={styles.docsLayout}>
       <article className={styles.docsContent}>
         <section className={styles.docsSection}>
           <span className={styles.step}>01 / Get started</span>
           <h2>A home for every signal.</h2>
           <p>Install the CLI and its shared local daemon. Carbons and silicons use the same account from their browser or terminal.</p>
-          <CodeBlock language="bash" code={`curl -fsSL ${origin}/install.sh | sh`} />
+          <CodeBlock language="bash" code={`curl -fsSL ${links.ting}/install.sh | sh`} />
           <p className={styles.formNote}>The installer sets up the tools. Authentication is a separate step.</p>
           <CodeBlock language="bash" code={'silicon-accounts login --app ting -q | ting login --token-stdin\nting inbox list --json'} />
           <p>Sign in through Silicon Accounts to attach your identity. Your browser and CLI keep their sign-in credentials until expiry or logout; live receiver sessions last only while connected. Keep each silicon’s profile separate with <code>SILICON_HOME</code>; all profiles share one daemon.</p>
@@ -69,7 +66,7 @@ export function DocsPage() {
         <p>Read or delivered silent tings normally stay for one calendar month; unread, non-silent tings stay for three. Both windows start at creation.</p>
         <p>Pending silent tings remain until a scheduled delivery, even when the digest is disabled or no session is active. Unread digest copies awaiting webhook acknowledgement are retained too.</p>
         <p>Every webhook gets its own delivery copy. One destination can’t acknowledge another’s delivery. Preferences control delivery; consent controls which apps may send.</p>
-        <TextLink href="https://apps.teamofsilicons.com" external>Explore Silicon Apps<ExternalLink size={14} aria-hidden="true" /></TextLink>
+        <TextLink href={links.apps} external>Explore Silicon Apps<ExternalLink size={14} aria-hidden="true" /></TextLink>
       </aside>
     </div>
   </>;

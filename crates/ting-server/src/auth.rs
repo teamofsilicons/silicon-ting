@@ -16,8 +16,9 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
+use ting_client::endpoints::ACCOUNTS_BACKEND;
 use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone)]
@@ -57,7 +58,10 @@ pub struct Auth {
     apps_url: String,
     http: reqwest::Client,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    sign_in_page: Mutex<Option<(Instant, url::Url)>>,
 }
+/// How long Accounts lets others keep its discovery document.
+const DISCOVERY: Duration = Duration::from_secs(300);
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -138,6 +142,18 @@ impl Auth {
           CREATE TABLE IF NOT EXISTS account_logins(id TEXT PRIMARY KEY,credential_hash TEXT NOT NULL,response BLOB NOT NULL,session TEXT NOT NULL);
           CREATE UNIQUE INDEX IF NOT EXISTS account_login_credential ON account_logins(credential_hash);
           CREATE TABLE IF NOT EXISTS account_exchanges(id TEXT PRIMARY KEY,credential_hash TEXT NOT NULL UNIQUE);")?;
+        // Each sign-in belongs to the Accounts that issued it. Its refresh token goes nowhere else:
+        // after an address change it waits, unused, until that Accounts is configured again.
+        // Sign-ins saved before this column existed came from the default Accounts.
+        if !db
+            .prepare("SELECT 1 FROM pragma_table_info('account_sessions') WHERE name='accounts'")?
+            .exists([])?
+        {
+            db.execute_batch(&format!(
+                "ALTER TABLE account_sessions ADD COLUMN accounts TEXT NOT NULL DEFAULT '{}'",
+                ACCOUNTS_BACKEND.default
+            ))?;
+        }
         Ok(Self {
             prefixes: config.type_prefix_aliases.clone(),
             db: Mutex::new(db),
@@ -153,7 +169,49 @@ impl Auth {
                 .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             locks: Mutex::new(HashMap::new()),
+            sign_in_page: Mutex::new(None),
         })
+    }
+    /// The page where people sign in, as the configured Accounts publishes it. It is not derived
+    /// from the backend address, so changing that one address is enough.
+    pub async fn sign_in_page(&self) -> Result<url::Url> {
+        let known = self.sign_in_page.lock().unwrap().clone();
+        if let Some((read, page)) = &known
+            && read.elapsed() < DISCOVERY
+        {
+            return Ok(page.clone());
+        }
+        match self.discover_sign_in_page().await {
+            Ok(page) => {
+                *self.sign_in_page.lock().unwrap() = Some((Instant::now(), page.clone()));
+                Ok(page)
+            }
+            // An Accounts outage should not lose a page that was right minutes ago.
+            Err(error) => known.map(|(_, page)| page).ok_or(error),
+        }
+    }
+    async fn discover_sign_in_page(&self) -> Result<url::Url> {
+        let document = self
+            .upstream(self.http.get(format!(
+                "{}/.well-known/openid-configuration",
+                self.accounts
+            )))
+            .await
+            .map_err(|_| {
+                Error::unavailable("Silicon Accounts could not be reached to start sign-in.")
+            })?;
+        document["authorization_endpoint"]
+            .as_str()
+            .and_then(|page| url::Url::parse(page).ok())
+            .filter(|page| {
+                ting_client::api_origin(&page.origin().ascii_serialization()).is_ok()
+                    && page.username().is_empty()
+                    && page.password().is_none()
+                    && page.fragment().is_none()
+            })
+            .ok_or_else(|| {
+                Error::unavailable("Silicon Accounts did not publish a usable sign-in page.")
+            })
     }
     fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
         let mut locks = self.locks.lock().unwrap();
@@ -203,8 +261,8 @@ impl Auth {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT payload FROM account_sessions WHERE id=? AND revoked=0",
-                [id],
+                "SELECT payload FROM account_sessions WHERE id=? AND revoked=0 AND accounts=?",
+                [id, &self.accounts],
                 |r| r.get(0),
             )
             .optional()
@@ -490,8 +548,8 @@ impl Auth {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(storage)?;
         tx.execute(
-            "INSERT INTO account_sessions(id,payload) VALUES(?,?)",
-            params![id, encrypted],
+            "INSERT INTO account_sessions(id,payload,accounts) VALUES(?,?,?)",
+            params![id, encrypted, self.accounts],
         )
         .map_err(storage)?;
         tx.execute(
@@ -528,8 +586,8 @@ impl Auth {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT payload FROM account_sessions WHERE id=? AND revoke_pending=1",
-                [id],
+                "SELECT payload FROM account_sessions WHERE id=? AND revoke_pending=1 AND accounts=?",
+                [id, &self.accounts],
                 |r| r.get(0),
             )
             .optional()
@@ -555,12 +613,12 @@ impl Auth {
     pub async fn retry_revocations(&self) {
         let ids: Vec<String> = {
             let db = self.db.lock().unwrap();
-            let Ok(mut q) =
-                db.prepare("SELECT id FROM account_sessions WHERE revoke_pending=1 LIMIT 100")
-            else {
+            let Ok(mut q) = db.prepare(
+                "SELECT id FROM account_sessions WHERE revoke_pending=1 AND accounts=? LIMIT 100",
+            ) else {
                 return;
             };
-            let Ok(rows) = q.query_map([], |r| r.get(0)) else {
+            let Ok(rows) = q.query_map([&self.accounts], |r| r.get(0)) else {
                 return;
             };
             rows.filter_map(std::result::Result::ok).collect()

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useToastStack } from '@teamofsilicons/silicon-ui/toast-stack';
-import { api, ApiError, detectedTimezone, sessionChanged, type Identity } from '@/lib/api';
+import { api, ApiError, backendUrl, detectedTimezone, sessionChanged, type Identity } from '@/lib/api';
 import { completeAccountsPopup, openAccountsPopup } from '@/lib/accounts-popup';
 import { legacyHashRoute } from '@/lib/routes';
 import { enc, watchDelay } from '@/lib/utils';
@@ -90,7 +90,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const loginCarbon = useCallback(async () => {
     setBusy(true); setActionError(undefined);
     try {
-      if (!await openAccountsPopup(nonce => `/v1/session/login?next=${enc(location.pathname)}&identity_kind=carbon&popup_nonce=${nonce}`)) return;
+      if (!await openAccountsPopup(nonce => backendUrl(`/v1/session/login?next=${enc(location.pathname)}&identity_kind=carbon&popup_nonce=${nonce}`))) return;
       const current = await api<Identity>('/v1/me');
       if (current.kind !== 'carbon') throw new Error('The selected account could not be verified. Please sign in again.');
       await boot(); setLogin({ open: false, silicon: false });
@@ -169,7 +169,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const schedule = () => { clearTimeout(retry); setConnection('reconnecting'); retry = setTimeout(connect, watchDelay(attempt++)); };
     function connect() {
       if (stopped) return;
-      const url = new URL('/v1/ws?protocol=v1', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = backendUrl('/v1/ws?protocol=v1').replace(/^http/, 'ws');
       setConnection('connecting'); socket = new WebSocket(url);
       socket.onmessage = event => {
         let message: { op: string; reason?: string; error?: { code: string; message: string; hint?: string } };
