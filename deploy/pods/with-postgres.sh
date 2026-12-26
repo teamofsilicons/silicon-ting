@@ -6,7 +6,7 @@ set -euo pipefail
 name="ting-postgres-$$-$RANDOM"
 trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
 trap 'exit 130' INT TERM HUP
-docker run -d --name "$name" -e POSTGRES_PASSWORD=ting-test -p 127.0.0.1::5432 postgres:17-alpine \
+docker run -d --name "$name" -e POSTGRES_PASSWORD=ting-test -p 127.0.0.1::5432 postgres:18-alpine \
   -c max_connections=400 -c fsync=off >/dev/null
 port="$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')"
 for _ in $(seq 1 60); do

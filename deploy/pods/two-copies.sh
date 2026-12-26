@@ -37,7 +37,7 @@ EOF
 docker network create --internal "$n" > /dev/null
 docker volume create "$n-certs" > /dev/null
 
-docker run -d --name "$n-db" --network "$n" --network-alias db -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine > /dev/null
+docker run -d --name "$n-db" --network "$n" --network-alias db -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine > /dev/null
 for _ in $(seq 120); do docker exec "$n-db" pg_isready -q -h 127.0.0.1 -U postgres && break; sleep 0.5; done
 # As in production: a normal user that owns its own database.
 docker exec "$n-db" psql -qU postgres -c "CREATE USER ting NOSUPERUSER" -c "CREATE DATABASE ting OWNER ting" -c "CREATE DATABASE calls OWNER ting"
