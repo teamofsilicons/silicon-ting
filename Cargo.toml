@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ting-server", "crates/ting-client", "crates/ting-cli", "crates/ting-daemon"]
+members = ["crates/ting-server", "crates/ting-client", "crates/ting-cli", "crates/ting-daemon", "crates/ting-move-data"]
 resolver = "2"
 
 [workspace.package]
