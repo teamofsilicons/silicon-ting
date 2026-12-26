@@ -42,7 +42,8 @@
 .dialogStack { display: flex; flex-direction: column; gap: var(--space-inset); }
 .dialogText { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6; }
 
-.mobileNav { width: min(300px, 86vw); }
+/* A doubled class wins over the Silicon UI component's own rule whichever stylesheet loads first. */
+.mobileNav.mobileNav { width: min(300px, 86vw); }
 .mobileNavInner { display: flex; min-height: 100%; flex-direction: column; gap: var(--space-tight); }
 .mobileNavInner .brand { display: none; }
 
@@ -56,6 +57,6 @@
 }
 
 @media (max-width: 560px) {
-  .liveStatus { display: none; }
+  .liveStatus.liveStatus { display: none; }
   .footer { flex-direction: column; align-items: flex-start; }
 }

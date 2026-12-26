@@ -17,7 +17,8 @@
 .unreadDot { corner-shape: round; flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--foreground); }
 .meta { display: flex; gap: var(--space-related); font-size: var(--text-xs); }
 
-.drawer { width: min(560px, 100vw); }
+/* A doubled class wins over the Silicon UI drawer's own width whichever stylesheet loads first. */
+.drawer.drawer { width: min(560px, 100vw); }
 .detail { display: flex; flex-direction: column; gap: var(--space-inset); }
 .detail h3 { margin: var(--space-related) 0 0; font-size: var(--text-sm); font-weight: 500; letter-spacing: var(--tracking-body); }
 .tags { display: flex; flex-wrap: wrap; gap: var(--space-related); }
