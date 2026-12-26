@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-from ting_test import (Failed, Live, add_type, allow, app_token, call, check, key, made_up, ok, send, sign_in, slt, uid, until, want)
+from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, key, ok, send, sign_in, slt, uid, until, want
 
 NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "wrong input"
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
@@ -150,8 +150,8 @@ def signing_in():
     case("GET /v1/session/callback", WRONG, go("GET", "/v1/session/callback?state=x", headers=cookie), 400, "invalid_input")
     popup = go("GET", "/v1/session/login?popup_nonce=" + "ab" * 32)
     state = popup.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    page = want(go("GET", f"/v1/session/callback?state={state}&code={slt('c:ada')}", headers={"Cookie": f"ting_login={state}"}), 200)
-    check(b"ab" * 32 in page.data, "the popup's answer", page)
+    page = want(go("GET", f"/v1/session/callback?state={state}&code={slt('c:ada')}", headers={"Cookie": f"ting_login={state}"}), 303)
+    check("ab" * 32 in page.headers["Location"], "the popup's answer", page.headers["Location"])
     ok("sign-in, repeated sign-in, browser sign-in, popup and sign-out")
 
 
@@ -563,6 +563,8 @@ if __name__ == "__main__":
         connections(subscription)
         aliases()
         everything_tried()
+        if failures:
+            raise Failed(f"{len(failures)} differences")
     except Failed as problem:
         print(f"FAILED: {problem}", flush=True)
         import traceback

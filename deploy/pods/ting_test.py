@@ -9,6 +9,7 @@ import ssl
 import struct
 import threading
 import time
+import traceback
 import uuid
 
 PEOPLE = ["c:ada", "c:ben", "c:cleo", "c:dan", "c:eve", "c:finn", "c:gone", "si:scout", "si:otto", "si:pia"]
@@ -37,13 +38,22 @@ class Failed(Exception):
     pass
 
 
+failures = []
+
+
 def ok(text):
     print(f"  ok    {text}", flush=True)
 
 
 def check(fits, text, detail=""):
-    if not fits:
+    if fits:
+        return
+    if not os.environ.get("KEEP_GOING"):
         raise Failed(f"{text}\n{str(detail)[:3000]}")
+    # One run then shows every difference instead of only the first.
+    where = traceback.extract_stack()[-4:-1]
+    failures.append(text)
+    print(f"  WRONG {text}\n        {str(detail)[:700]}\n        {' < '.join(f'{f.name}:{f.lineno}' for f in reversed(where))}", flush=True)
 
 
 def until(text, fits, seconds=10):
