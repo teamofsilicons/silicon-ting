@@ -39,8 +39,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Two copies of the image, and every API call
+      - run: docker build -q -t ting-pod .
+      - name: Two copies of the image work as one
         shell: bash
-        run: bash deploy/pods/two-copies.sh 2>&1 | tee "$RUNNER_TEMP/log"
+        run: PART=copies bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/copies"
       - if: failure()
-        run: python3 .github/show-failure.py "$RUNNER_TEMP/log"
+        run: python3 .github/show-failure.py "$RUNNER_TEMP/copies"
+      - name: Every API call
+        if: always()
+        shell: bash
+        run: KEEP_GOING=1 PART=calls bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/calls"
+      - if: always()
+        run: grep -q "All checks passed" "$RUNNER_TEMP/calls" || python3 .github/show-failure.py "$RUNNER_TEMP/calls"

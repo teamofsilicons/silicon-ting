@@ -178,14 +178,17 @@ pub fn all(source: &Source) -> Vec<Table> {
         ),
         // One row per ting here; `source.rs` keeps the newest of each recipient.
         Table {
+            name: "recipients",
+            key: 2,
+            columns: columns("ctx recipient last_created:time"),
+            parts: vec![Part {
+                file: Main,
+                origin: "tings".into(),
+                json: None,
+                sql: "SELECT ctx,recipient,created,rowid,NULL FROM tings ORDER BY ctx,recipient".into(),
+            }],
             count: vec![(Main, "SELECT count(*) FROM (SELECT DISTINCT ctx,recipient FROM tings NOT INDEXED)".into())],
-            ..table(
-                Main,
-                "recipients",
-                2,
-                "ctx recipient last_created:time",
-                "SELECT ctx,recipient,created,rowid,NULL FROM tings ORDER BY ctx,recipient",
-            )
+            left_out: vec![],
         },
         // `Store::initialize_namespaces` of the old server.
         table(

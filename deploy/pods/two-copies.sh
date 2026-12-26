@@ -3,7 +3,7 @@
 #
 #   bash deploy/pods/two-copies.sh [IMAGE]
 #
-# Without IMAGE it builds one. The checks are in two_copies.py and every_call.py. Accounts and Apps are stand-ins (services.py).
+# Without IMAGE it builds one. PART=copies or PART=calls runs only one half. The checks are in two_copies.py and every_call.py. Accounts and Apps are stand-ins (services.py).
 # The network has no way out, no port is opened on this computer, and everything is removed at the end, also after a failure.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
@@ -21,7 +21,7 @@ failed() {
   trap - ERR
   for c in 1 2 services; do
     echo "--- the last lines of copy $c:"
-    docker logs --tail 40 "$n-$c" 2>&1 | cut -c1-600 || true
+    docker logs --tail 200 "$n-$c" 2>&1 | grep -v '"message":"address"' | tail -15 | cut -c1-600 || true
   done
 }
 trap clean EXIT
@@ -46,7 +46,7 @@ sql() { docker exec "$n-db" psql -U ting -d "${2:-ting}" -Atc "$1"; }
 docker run -d --name "$n-services" --network "$n" --network-alias backend.accounts.teamofsilicons.com \
   --network-alias backend.apps.teamofsilicons.com -v "$n-certs:/certs" "$n-tools" python -u /services.py > /dev/null
 for _ in $(seq 60); do docker logs "$n-services" 2>&1 | grep -q ready && break; sleep 0.5; done
-docker run -d --name "$n-tester" --network "$n" -v "$n-certs:/certs:ro" -e TING_ACCOUNTS_WEBHOOK_SECRET=made-up-webhook-secret \
+docker run -d --name "$n-tester" --network "$n" -v "$n-certs:/certs:ro" -e TING_ACCOUNTS_WEBHOOK_SECRET=made-up-webhook-secret -e KEEP_GOING="${KEEP_GOING:-}" \
   "$n-tools" sleep 86400 > /dev/null
 
 # As a pod runs it: read-only disk, no administrator, no special rights, little memory. The addresses of the other services are the defaults.
@@ -100,6 +100,7 @@ migrate ting > /dev/null
 migrate calls > /dev/null
 echo "  ok    two migrations at once, and one more, do no harm"
 
+if [ "${PART:-copies}" = copies ]; then
 copy 1
 copy 2
 sleep 5
@@ -126,7 +127,9 @@ step two_copies expired
 [ "$(sql "SELECT count(*) FROM tings WHERE id LIKE 'msg_old%'")" = 0 ] || { echo "FAILED: expired tings are still stored"; exit 1; }
 for c in 1 2; do docker kill -s TERM "$n-$c" > /dev/null; ended $c 25; done
 [ "$(sql "SELECT count(*) FROM copies")" = 0 ] || { echo "FAILED: a stopped copy left its row"; exit 1; }
+fi
 
+if [ "${PART:-calls}" = calls ]; then
 echo "Every API call"
 database=calls
 copy 1
@@ -136,4 +139,5 @@ for c in 1 2; do
   if docker logs "$n-$c" 2>&1 | grep -E 'ting_[0-9a-f]{64}|sap_|slt_|sar_|Grüße' | head -3 | grep .; then echo "FAILED: the log of copy $c holds a token or a message"; exit 1; fi
 done
 echo "  ok    no token and no message text in the logs"
+fi
 echo "All checks passed."

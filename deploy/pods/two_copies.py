@@ -69,8 +69,8 @@ def shared_records():
     ids = set()
     for _ in range(20):
         same = key()
-        a, b = together([lambda c=c: want(send("c:ada", {"n": "same"}, copy=c, k=same), 202) for c in (1, 2)])
-        check(a.body == b.body, "the same answer from both copies", f"{a}\n{b}")
+        a, b = together([lambda c=c: send("c:ada", {"n": "same"}, copy=c, k=same) for c in (1, 2)])
+        check(sorted([a.status, b.status]) == [200, 202] and a.body == b.body, "the same answer from both copies", f"{a}\n{b}")
         ids.add(a["id"])
     check(sum(t["id"] in ids for t in inbox(ada)) == 20, "20 keys sent to both copies at once make 20 tings")
     want(send("c:ada", {"n": "other"}, copy=2, k=same), 409, "idempotency_conflict")
@@ -207,7 +207,7 @@ class Load:
                     # Every tenth request is still running when the copy is told to stop.
                     slow = app_token("dm", "tings.send", wait=3 if n % 10 == 0 else 0)
                     answer = send(self.person, {"sender": sender, "n": n}, copy=self.balancer.pick(), k=k, token=slow)
-                    if answer.status == 202:
+                    if answer.status in (200, 202):
                         self.sent[answer["id"]] = (sender, n)
                         break
                     problem = str(answer)
@@ -302,7 +302,7 @@ def again():
     for copy in (1, 2):
         want(call("GET", "/v1/me", token=ada, copy=copy), 200)
     check([t["id"] for t in inbox(ada)] == state["inbox"], "the same inbox")
-    check(want(send("c:ada", {"n": "once"}, k=state["key"], copy=2), 202).body == state["answer"], "an old key gets its old answer")
+    check(want(send("c:ada", {"n": "once"}, k=state["key"], copy=2), 200).body == state["answer"], "an old key gets its old answer")
     receiver = Receiver(ada, state["hook"], pick=lambda: 2)
     until("everything that waited", lambda: set(state["waiting"]) <= set(receiver.times), 30)
     in_order(receiver.order, "the webhook")
