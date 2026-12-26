@@ -3,7 +3,7 @@
 #
 #   bash deploy/pods/two-copies.sh [IMAGE]
 #
-# Without IMAGE it builds one. PART=copies or PART=calls runs only one half. The checks are in two_copies.py and every_call.py. Accounts and Apps are stand-ins (services.py).
+# Without IMAGE it builds one. PART=one, copies or calls runs only that part. The checks are in two_copies.py and every_call.py. Accounts and Apps are stand-ins (services.py).
 # The network has no way out, no port is opened on this computer, and everything is removed at the end, also after a failure.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
@@ -87,6 +87,9 @@ ended() { # NUMBER SECONDS: the copy ends by itself, with code 0 and in time
   echo "        copy $1 ended with code $code after $(( $(date +%s) - start )) s"
   [ "$code" = 0 ] && [ $(( $(date +%s) - start )) -le "$2" ]
 }
+freeze_first() { docker pause "$n-1" > /dev/null; sleep 25; docker unpause "$n-1" > /dev/null; }
+restart_first() { stop_first && copy 1; }
+crash_first() { docker kill "$n-1" > /dev/null; copy 1; }
 stop_first() { docker kill -s TERM "$n-1" > /dev/null; ended 1 25; }
 
 echo "The database is prepared by its own command"
@@ -100,6 +103,16 @@ migrate ting > /dev/null
 migrate calls > /dev/null
 echo "  ok    two migrations at once, and one more, do no harm"
 
+if [ "${PART:-one}" = one ]; then
+echo "One copy alone, with requests, a live connection and two webhooks all the time"
+copy 1
+sleep 5
+echo "        idle: $(docker stats --no-stream --format '{{.MemUsage}}, {{.CPUPerc}} CPU' "$n-1")"
+step two_copies one_type
+during alone_stopping restart_first
+during alone_killed crash_first
+fi
+
 if [ "${PART:-copies}" = copies ]; then
 copy 1
 copy 2
@@ -111,8 +124,10 @@ step two_copies offline
 
 echo "4. Copy 1 is told to stop in the middle of requests"
 during stopping stop_first
-echo "Copy 1 is killed without a warning"
+echo "Copy 1 stands still for 25 seconds and then goes on"
 copy 1
+during frozen freeze_first
+echo "Copy 1 is killed without a warning"
 during killed docker kill "$n-1"
 
 copy 1

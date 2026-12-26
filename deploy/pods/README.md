@@ -11,7 +11,8 @@ Nothing here is live yet: today's server still uses SQLite and the files in `dep
 | --- | --- |
 | `../../Dockerfile` | The image: `/server` and `/move-data`, no shell, for ARM and Intel |
 | `../pod.yaml` | What the infrastructure has to provide: settings, secrets, size, number of copies |
-| `two-copies.sh` | The whole test: two copies, a crash, a restart, and every API call |
+| `test.sh IMAGE` | All tests of a finished image. Ends with 0 only if everything passes |
+| `two-copies.sh` | What `test.sh` runs: one copy that stops and crashes, two copies, and every API call |
 | `with-postgres.sh` | Runs a command with an empty temporary Postgres, for the Rust tests |
 | `services.py` | Stand-ins for Accounts and Apps, with made-up people |
 | `ting_test.py`, `two_copies.py`, `every_call.py` | The checks |
@@ -42,7 +43,7 @@ bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server -p 
 - **Order:** each recipient has one row that every change locks first. It gives each ting its time, always later than the one before. So one person's tings are in the same
   order everywhere, and different people never wait for each other.
 - **Waking up:** a copy that stores a ting tells the others through Postgres (`LISTEN/NOTIFY`), and only the connections it is for look into the database. That message is a hint: every
-  copy also looks by itself every 5 seconds, so a lost hint costs seconds, not a ting.
+  copy also looks by itself every 30 seconds, so a lost hint costs seconds, not a ting.
 - **A crash:** each copy renews its row in `copies` every 5 seconds. After 15 seconds without that, another copy frees its webhooks. Receivers connect again by themselves.
 - **Timed work** (daily digest, clean-up, repeated sign-outs) is claimed in the database, so one copy does it.
 
@@ -54,8 +55,12 @@ bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server -p 
 - Addresses need HTTPS, except on the same computer. The tests use a throwaway certificate through `SSL_CERT_FILE`.
 - 5 database connections per copy are enough, because none is held while Ting waits for Accounts. One of them listens for wake-ups.
 - What a copy does by itself after starting: sends tings that wait for connected receivers, sends due digests, deletes expired tings, and repeats sign-outs at Accounts that failed.
-  For a practice copy with real data, give it stand-ins for Accounts and Apps.
+  With real data to practise on, make the copy with `/move-data --practice` (see below).
 
 ## Moving from SQLite
 
 `/move-data` copies the two old files into the new database and compares every row. How: [`crates/ting-move-data/README.md`](../../crates/ting-move-data/README.md).
+
+**To practise with a copy of real data, use `/move-data --practice`.** It marks the database, and every server on it then hands out no tings, sends no digests, repeats no sign-outs and deletes
+nothing. Its people are real, so one forgotten setting would otherwise send them everything that waits. The mark is in the database itself, so it can't be forgotten when the server starts; the server says so in its log.
+Give it other secrets than the real ones all the same. For the real move, use an empty database and leave out `--practice`.

@@ -11,7 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # The branch for the pods has its own workflow, pod.yml.
   quality:
+    if: github.head_ref != 'next/pods'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +27,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cmp udd/cli.md crates/ting-cli/docs/cli.md && cmp udd/api.md crates/ting-cli/docs/api.md
   web:
+    if: github.head_ref != 'next/pods'
     runs-on: ubuntu-24.04
     defaults:
       run:

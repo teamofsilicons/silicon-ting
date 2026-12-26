@@ -215,7 +215,11 @@ impl New {
 
 /// Runs the program. Gives everything it printed, `Err` if it did not end well.
 fn start(from: &Path, url: &str) -> Result<String, String> {
+    start_with(from, url, &[])
+}
+fn start_with(from: &Path, url: &str, flags: &[&str]) -> Result<String, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_ting-move-data"))
+        .args(flags)
         .arg("--from")
         .arg(from)
         .env("DATABASE_URL", url)
@@ -773,7 +777,14 @@ async fn waits_for_no_server_and_no_second_move() {
     );
     new.run("SELECT pg_advisory_unlock_all()").await;
     assert_eq!(new.rows("tings").await, 0);
-    start(&old.path(), &new.url).unwrap();
+    let practice = |text: &str| text.contains("practice copy: a server on it sends nothing");
+    assert!(practice(
+        &start_with(&old.path(), &new.url, &["--practice"]).unwrap()
+    ));
+    let marked = "SELECT count(*) FROM data_moves WHERE (summary::jsonb->>'practice')::boolean";
+    assert_eq!(new.number(marked).await, 1);
+    // Nobody used it, so it can still become the real one.
+    assert!(!practice(&start(&old.path(), &new.url).unwrap()));
     assert_eq!(new.rows("copies").await, 1);
     new.done().await;
 }

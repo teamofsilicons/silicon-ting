@@ -10,8 +10,10 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 
-/// How often a copy says that it is alive, looks for open work and starts due digests.
+/// How often a copy says that it is alive, looks for lost copies and starts due digests.
 const OFTEN: Duration = Duration::from_secs(5);
+/// How often it looks for open work itself. Wake-ups do that normally.
+const SWEEP: Duration = Duration::from_secs(30);
 /// After this long without a sign of life, the receivers of a copy are freed.
 const GONE: Duration = Duration::from_secs(15);
 
@@ -51,9 +53,12 @@ pub fn start(app: &Shared) -> JoinSet<()> {
     tasks.spawn(stay_alive(app.clone()));
     tasks.spawn(listen(app.clone()));
     tasks.spawn(every(OFTEN, app, |app| async move {
-        free_gone_copies(&app).await?;
-        sweep(&app).await
+        free_gone_copies(&app).await
     }));
+    tasks.spawn(every(SWEEP, app, |app| async move { sweep(&app).await }));
+    if app.practice {
+        return tasks;
+    }
     tasks.spawn(every(OFTEN, app, |app| async move {
         app.store.queue_due_digests(&app.db, None).await
     }));

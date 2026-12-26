@@ -159,6 +159,13 @@ impl Db {
         );
         Ok(())
     }
+    /// Whether `ting-move-data --practice` made this database. Its people are real, so nothing may
+    /// reach them from here.
+    pub async fn is_practice(&self) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT COALESCE((SELECT (summary::jsonb->>'practice')::boolean FROM data_moves ORDER BY id DESC LIMIT 1),false)")
+            .fetch_one(&self.pool)
+            .await?)
+    }
     /// Whether the database answers within two seconds.
     pub async fn answers(&self) -> bool {
         let question = sqlx::query("SELECT 1").execute(&self.pool);

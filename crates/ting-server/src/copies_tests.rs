@@ -64,7 +64,7 @@ async fn hook(node: &Node, token: &str, receiver: &str, key: &str) -> String {
     );
     created.await.unwrap()["id"].as_str().unwrap().to_owned()
 }
-async fn number(server: &Server, sql: &'static str) -> i64 {
+async fn number(server: &Node, sql: &'static str) -> i64 {
     let row = sqlx::query_scalar(sql).fetch_one(server.app.db.pool());
     row.await.unwrap()
 }
@@ -294,13 +294,18 @@ async fn receivers_of_a_stopped_copy_are_freed_by_another() {
         Event::Tings {
             webhook_id, tings, ..
         } => {
-            assert_eq!(webhook_id, Some(hook));
+            assert_eq!(webhook_id.as_deref(), Some(hook.as_str()));
             assert_eq!(tings[0]["id"], sent["id"]);
         }
         event => panic!("{event:?}"),
     }
 
-    // When it runs again, it starts over with a new ID and lets its clients connect again.
+    // When it runs again, nothing that it still does counts any more.
+    let late = [sent["id"].as_str().unwrap().to_owned()];
+    old.ack(&hook, &late, "read").await.unwrap_err();
+    let open = "SELECT count(*) FROM deliveries WHERE NOT read";
+    assert_eq!(number(&first, open).await, 1);
+    // It starts over with a new ID and lets its clients connect again.
     copies::renew(&first.app, tokio::time::Instant::now()).await;
     assert_ne!(first.app.copy.id(), mine);
     within(5, async { while old.next_event().await.is_ok() {} }).await;
@@ -494,4 +499,41 @@ async fn an_unprepared_database_is_refused() {
         migrate(&database, &prefixes).await.unwrap();
     }
     database.require_migrated().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_practice_copy_keeps_everything_to_itself() {
+    let first = Server::start().await;
+    let token = alice(&first).await;
+    let mut real = WebSocket::connect(&first.client).await.unwrap();
+    real.subscribe(&token, &[]).await.unwrap();
+    let hook = hook(&first, &token, real.session_id(), "hook").await;
+    drop(real);
+    change(
+        &first,
+        "INSERT INTO data_moves(summary) VALUES('{\"practice\":true}')",
+    )
+    .await;
+    let practice = first.another_copy().await;
+    assert!(practice.app.practice);
+    let mut socket = WebSocket::connect(&practice.client).await.unwrap();
+    within(10, async {
+        // Until the first connection is freed, the hook is still taken.
+        while socket
+            .subscribe(&token, std::slice::from_ref(&hook))
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    // It takes everything that apps send, and shows it in the inbox.
+    let sent = to_alice(&practice, "practice").await;
+    let inbox = practice.client.json("GET", "/v1/inbox", None, Some(&token));
+    assert_eq!(inbox.await.unwrap()["items"][0]["id"], sent["id"]);
+    copies::sweep(&practice.app).await.unwrap();
+    nothing_for(&mut socket, Duration::from_secs(2)).await;
+    let offered = "SELECT count(*) FROM deliveries WHERE offered";
+    assert_eq!(number(&practice, offered).await, 0);
 }

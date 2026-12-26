@@ -87,8 +87,11 @@ class Answer:
         return f"{self.asked} -> {self.status} {self.data[:1500]!r}"
 
 
+only = None  # a step with one copy sets this to 1
+
+
 def host(copy):
-    return f"ting-{copy}"
+    return f"ting-{only or copy}"
 
 
 def call(method, path, body=None, token=None, copy=1, headers=None, raw=None, timeout=40):

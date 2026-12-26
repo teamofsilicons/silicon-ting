@@ -14,7 +14,7 @@ The program has two commands. `ting-server migrate` creates or updates the table
 | --- | --- | --- |
 | Sign of life | 5 seconds | Renews this copy's row in `copies` |
 | Lost copies | 5 seconds | Frees the live connections of a copy that has been silent for 15 seconds |
-| Open work | 5 seconds | Finds notifications whose wake-up got lost |
+| Open work | 30 seconds | Finds notifications whose wake-up got lost |
 | Digests | 5 seconds | Queues the silent notifications whose daily time has come |
 | Sign-outs | 30 seconds | Tells Accounts again about sign-outs it has not confirmed |
 | Cleaning | hour | Deletes notifications that are past their keeping time |
@@ -40,7 +40,7 @@ Sending is `POST /v1/tings`, handled by `Store::send`:
 A request can reach any copy, and a live connection stays with the copy that accepted it. They work together only through Postgres (`db.rs`):
 
 - Whoever changes something about a recipient locks that recipient's row first. So notifications of one recipient keep their order, and different recipients never wait for each other.
-- After a change, `NOTIFY` wakes the copies that hold the connections concerned. A lost wake-up costs at most 5 seconds.
+- After a change, `NOTIFY` wakes the copies that hold the connections concerned. A lost wake-up costs at most 30 seconds.
 - Messages that must not get lost, such as `paused`, are stored with the change that caused them and deleted once they are written to the connection.
 - All times that copies compare come from the database's clock.
 

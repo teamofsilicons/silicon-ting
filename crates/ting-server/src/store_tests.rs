@@ -854,3 +854,83 @@ async fn many_silent_tings_give_each_person_one_schedule() {
         .unwrap();
     assert_eq!(found, 5);
 }
+
+#[tokio::test]
+async fn a_later_ting_waits_until_the_earlier_one_is_stored() {
+    let (db, store, _, _) = fixture().await;
+    let mut slow = db.begin().await.unwrap();
+    let earlier = store.send(&mut slow, &app(), &body("earlier")).await;
+    let earlier = earlier.unwrap().1;
+    let later = async { run!(db, store.send(&app(), &body("later"))) };
+    tokio::pin!(later);
+    let wait = std::time::Duration::from_millis(500);
+    assert!(tokio::time::timeout(wait, &mut later).await.is_err());
+    slow.commit().await.unwrap();
+    let later = later.await.unwrap().1;
+    assert!(earlier["created_at"].as_str() < later["created_at"].as_str());
+}
+
+#[tokio::test]
+async fn the_same_people_in_another_order_never_block_each_other() {
+    let (db, store, _, _) = fixture().await;
+    let people: Vec<String> = (0..20).map(|n| format!("person-{n}")).collect();
+    for person in &people {
+        let proof = Proof {
+            context: "accounts".into(),
+            app_id: "demo".into(),
+            actor_id: person.clone(),
+            expires_at: now() + 3600,
+        };
+        run!(db, store.subscribe_app(&proof, &json!({"app_id":"demo"}))).unwrap();
+    }
+    let tings = |name: String, backwards: bool| {
+        let mut tings: Vec<Value> = people
+            .iter()
+            .map(|person| {
+                let mut ting = body(&format!("{name}-{person}"));
+                ting["for"] = person.clone().into();
+                ting
+            })
+            .collect();
+        if backwards {
+            tings.reverse();
+        }
+        tings
+    };
+    // Without the retry that a deadlock would get.
+    let send = |tings: Vec<Value>| {
+        let (db, store) = (&db, &store);
+        async move {
+            let mut tx = db.begin().await.unwrap();
+            let answers = store.send_many(&mut tx, &app(), &tings).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(answers.iter().all(Result::is_ok));
+        }
+    };
+    for round in 0..20 {
+        tokio::join!(
+            send(tings(format!("{round}-a"), false)),
+            send(tings(format!("{round}-b"), true)),
+            send(tings(format!("{round}-c"), false))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_digest_written_to_a_lost_connection_stays_open() {
+    let (db, store, p, _) = fixture().await;
+    attach(&db, &store, &p, "s1").await;
+    let quiet = json!({"app_id":"demo","mode":"silent"});
+    run!(db, store.preference(&p, &quiet, false)).unwrap();
+    run!(db, store.send(&app(), &body("quiet"))).unwrap();
+    due(&db, &store, &p, now()).await;
+    let digest = run!(db, store.offer_session("s1")).unwrap().unwrap();
+    // Another copy gave the connection up before this one could say that it was written.
+    run!(db, store.free_receiver("s1")).unwrap();
+    run!(db, store.written("s1", &digest.written)).unwrap();
+    let sent: bool = sqlx::query_scalar("SELECT sent FROM silent_state")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert!(!sent);
+}

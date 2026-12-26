@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+import ting_test
 from ting_test import (Balancer, Failed, Live, Receiver, add_type, allow, app_token, call, check, in_order, inbox, key, ok, send,
                        sign_in, slt, stand_in, together, until, want)
 
@@ -252,6 +253,33 @@ def stopping():
     ok("the connections at copy 1 were closed with 1012, and the receiver went on at copy 2")
 
 
+def frozen():
+    """Copy 1 stands still for 25 seconds, longer than the others wait for it, and then goes on."""
+    load = Load("si:pia", forgiving=True)
+    time.sleep(3)
+    print("RUNNING", flush=True)
+    count, extra = load.finish(35)
+    check(load.direct.close_code == 1012, "the woken copy lets its connections start again", load.direct.close_code)
+    ok(f"all {count} accepted tings are stored once and reached both webhooks in order; the woken copy handed out nothing of its own ({extra} came twice)")
+
+
+def one_type():
+    ting_test.only = 1
+    add_type("dm", "dm.messageReceived")
+
+
+def alone(person, how):
+    ting_test.only = 1
+    load = Load(person, forgiving=True)
+    time.sleep(3)
+    print("RUNNING", flush=True)
+    count, extra = load.finish(25)
+    check(load.receivers[0].breaks, "the connection broke and came back")
+    check(load.again, "some calls had to be repeated")
+    ok(f"the only copy {how} and starts again: all {count} accepted tings are stored once and reached both webhooks in order; "
+       f"{load.again} calls had to be repeated, {extra} tings came twice")
+
+
 def killed():
     load = Load("si:otto", forgiving=True)
     time.sleep(3)
@@ -318,7 +346,8 @@ def expired():
     ok("the clean-up of expired tings ran")
 
 
-STEPS = {"stopping": stopping, "killed": killed, "offline": offline, "before_restart": before_restart, "again": again, "expired": expired}
+STEPS = {"one_type": one_type, "alone_stopping": lambda: alone("c:eve", "stops"), "alone_killed": lambda: alone("c:finn", "crashes"), "frozen": frozen,
+         "stopping": stopping, "killed": killed, "offline": offline, "before_restart": before_restart, "again": again, "expired": expired}
 
 if __name__ == "__main__":
     try:

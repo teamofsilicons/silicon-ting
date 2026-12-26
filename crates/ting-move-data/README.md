@@ -23,6 +23,8 @@ Until version 0.4, a Ting server kept everything in two SQLite files: `ting.sqli
 
 Exit code 0 means that everything is there and equal. With any other code nothing was changed in Postgres, and the message says why. If a row is the problem, it names the old table and row, never what is in it. Look at it with `SELECT * FROM tings WHERE rowid=17`.
 
+**To try the new server with a copy of real data, add `--practice`.** Servers on that database then send nothing to anybody, whatever their settings are. Without it, a server sends every waiting ting to its real recipient as soon as they connect.
+
 You can run it again with a newer copy, as often as you like. Postgres then has exactly what the newer copy has: also what was changed or deleted since.
 
 ## How it works

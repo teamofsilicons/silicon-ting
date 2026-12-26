@@ -37,7 +37,8 @@ optional:
   - RUST_LOG
 calls: [accounts, apps]
 size: { cpu: 100m, memory: 64Mi, memory_limit: 256Mi, tmp: 8Mi }
-scale: { min: 1, max: 6, cpu_percent: 70 }
+scale: { min: 1, max: 1, cpu_percent: 70 }
+update: stop_first                 # until the test with two copies passes. Then this line goes, and max becomes 6
 max_request_mb: 2                  # Ting itself refuses more than 1 MiB
 max_request_seconds: 60
 stop_seconds: 30                   # it stops by itself within 25

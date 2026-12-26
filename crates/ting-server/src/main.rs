@@ -182,12 +182,19 @@ pub struct App {
     pub hub: ws::Hub,
     pub copy: copies::Copy,
     pub stopping: AtomicBool,
+    /// This database is a practice copy: nothing is handed out, and no timer sends or deletes.
+    pub practice: bool,
 }
 pub type Shared = Arc<App>;
 impl App {
     /// Registers this copy in the database. `copies::start` keeps it registered.
     pub async fn new(config: Config, db: db::Db) -> anyhow::Result<Shared> {
+        let practice = db.is_practice().await?;
+        if practice {
+            tracing::warn!("this is a practice copy: it sends nothing and cleans nothing");
+        }
         Ok(Arc::new(Self {
+            practice,
             auth: auth::Auth::new(&config, db.clone())?,
             store: store::Store::new(&config.type_prefix_aliases),
             hub: ws::Hub::default(),

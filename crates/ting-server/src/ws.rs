@@ -158,6 +158,8 @@ struct Worker {
     output: mpsc::Sender<Outgoing>,
     /// Written to the socket, but not taken off the list yet because the database did not answer.
     unsaved: Vec<Written>,
+    /// When to look again, even if nobody asks for it.
+    again: Option<Instant>,
 }
 impl Worker {
     /// Returns once the message is written to the socket.
@@ -446,8 +448,14 @@ impl Worker {
             if !ended.is_empty() {
                 return Ok(Work::Ended(ended));
             }
-            let direct = app.store.offer_session(&mut tx, rid).await?;
             let mut hooks = vec![];
+            if app.practice {
+                return Ok(Work::Offers {
+                    direct: None,
+                    hooks,
+                });
+            }
+            let direct = app.store.offer_session(&mut tx, rid).await?;
             for hook in app.store.hooks_with_offers(&mut tx, rid).await? {
                 hooks.extend(app.store.offer(&mut tx, rid, &hook).await?);
             }
@@ -469,8 +477,9 @@ impl Worker {
         true
     }
     /// Sends what waits for this connection. A failed write is `Err`: the connection is broken.
-    /// When the database does not answer, the connection stays, and the next sweep tries again.
+    /// When the database does not answer, the connection stays and tries again soon.
     async fn deliver(&mut self) -> Result<()> {
+        self.again = Some(Instant::now() + Duration::from_secs(5));
         if !self.save_or_keep().await {
             return Ok(());
         }
@@ -481,6 +490,7 @@ impl Worker {
                 return Ok(());
             }
         };
+        let mut again = None;
         match work {
             Work::Events(events) => {
                 let mut ids = vec![];
@@ -518,12 +528,18 @@ impl Worker {
                     }
                     self.save_or_keep().await;
                 }
+                if !hooks.is_empty() {
+                    // Ten seconds without a confirmation, and they go out once more.
+                    again = Some(Instant::now() + Duration::from_secs(11));
+                }
                 for offer in hooks {
                     self.write(offer).await?;
                 }
             }
         }
-        self.save_or_keep().await;
+        if self.save_or_keep().await {
+            self.again = again;
+        }
         Ok(())
     }
     /// A sign-in ended. Its hooks have been paused already; the watched inbox is left.
@@ -547,6 +563,7 @@ impl Worker {
         let mut revalidate = tokio::time::interval_at(Instant::now() + every, every);
         revalidate.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
+            let again = self.again.unwrap_or_else(Instant::now);
             tokio::select! {
                 request = requests.recv() => {
                     let Some(body) = request else { return Ok(()) };
@@ -559,6 +576,7 @@ impl Worker {
                     self.write(reply).await?;
                 }
                 _ = me.wake.notified() => self.deliver().await?,
+                _ = tokio::time::sleep_until(again), if self.again.is_some() => self.deliver().await?,
                 _ = revalidate.tick() => {
                     if let Err(error) = self.validate_authority().await {
                         tracing::warn!(%error, "checking sign-ins failed");
@@ -631,6 +649,7 @@ pub async fn connection(app: Shared, mut socket: WebSocket, browser: Option<Prin
         me: me.clone(),
         output,
         unsaved: vec![],
+        again: None,
     };
     let mut worker = tokio::spawn(async move {
         if let Err(error) = worker.run(incoming_requests).await {
@@ -807,6 +826,7 @@ mod tests {
                 me: Arc::new(Receiver::default()),
                 output,
                 unsaved: vec![],
+                again: None,
             };
             assert_eq!(worker.deliver().await.is_ok(), works);
             drop(worker);

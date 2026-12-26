@@ -1919,7 +1919,17 @@ impl Store {
         if !written.tings.is_empty() {
             db::lock_recipients(tx, ACCOUNTS, &written.recipients).await?;
             if written.digest {
-                Self::digest_sent(tx, &written.tings).await?;
+                // If this copy was stuck, others gave up the connection long ago. Then nobody knows
+                // whether the digest arrived, so it stays open.
+                let here: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM receiver_sessions WHERE id=$1)",
+                )
+                .bind(receiver)
+                .fetch_one(&mut *tx)
+                .await?;
+                if here {
+                    Self::digest_sent(tx, &written.tings).await?;
+                }
             }
             sqlx::query("DELETE FROM session_deliveries WHERE receiver=$1 AND message=ANY($2)")
                 .bind(receiver)

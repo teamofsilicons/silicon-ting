@@ -40,14 +40,26 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -q -t ting-pod .
-      - name: Two copies of the image work as one
+      # The same as deploy/pods/test.sh, but each part runs even if another one failed.
+      - name: One copy stops and crashes in the middle of work
         shell: bash
-        run: PART=copies bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/copies"
+        run: PART=one bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/one"
       - if: failure()
-        run: python3 .github/show-failure.py "$RUNNER_TEMP/copies"
+        run: python3 .github/show-failure.py "$RUNNER_TEMP/one"
       - name: Every API call
         if: always()
         shell: bash
         run: KEEP_GOING=1 PART=calls bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/calls"
       - if: always()
-        run: grep -q "All checks passed" "$RUNNER_TEMP/calls" || python3 .github/show-failure.py "$RUNNER_TEMP/calls"
+        run: grep -q "^All checks passed" "$RUNNER_TEMP/calls" || python3 .github/show-failure.py "$RUNNER_TEMP/calls"
+      - name: Two copies work as one
+        if: always()
+        shell: bash
+        run: PART=copies bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/copies"
+      - if: always()
+        run: grep -q "^All checks passed" "$RUNNER_TEMP/copies" || python3 .github/show-failure.py "$RUNNER_TEMP/copies"
+      - name: What passed
+        if: always()
+        run: |
+          passed=$(grep -hE "^  ok |^The image|  idle|connections of each|FAILED" "$RUNNER_TEMP"/{one,calls,copies} | cut -c1-300 | head -c 3500)
+          echo "::notice title=Checks::${passed//$'\n'/%0A}"

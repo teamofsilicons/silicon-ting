@@ -35,9 +35,15 @@ async fn main() -> ExitCode {
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("A copy of ting.sqlite, with ting.sqlite.auth next to it"),
         )
+        .arg(
+            clap::Arg::new("practice")
+                .long("practice")
+                .action(clap::ArgAction::SetTrue)
+                .help("Servers on this database send nothing to anybody. For trying out a copy of real data"),
+        )
         .get_matches();
     let from = arguments.get_one::<PathBuf>("from").expect("required");
-    match run(from).await {
+    match run(from, arguments.get_flag("practice")).await {
         Ok(summary) => {
             print!("{summary}");
             ExitCode::SUCCESS
@@ -50,7 +56,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(from: &Path) -> Result<String> {
+async fn run(from: &Path, practice: bool) -> Result<String> {
     let started = Instant::now();
     let source = Source::open(from).map_err(unchanged)?;
     let url = std::env::var("DATABASE_URL").context("DATABASE_URL is not set")?;
@@ -59,7 +65,7 @@ async fn run(from: &Path) -> Result<String> {
         .context("Postgres does not answer")
         .map_err(unchanged)?;
     let mut transaction = pg.begin().await?;
-    let done = match move_all(&mut transaction, &source).await {
+    let done = match move_all(&mut transaction, &source, practice).await {
         Ok(done) => done,
         Err(error) => {
             // If this fails too, the connection is gone, and Postgres takes everything back itself.
@@ -78,12 +84,13 @@ fn unchanged(error: anyhow::Error) -> anyhow::Error {
 }
 
 struct Done {
+    practice: bool,
     sums: Vec<(&'static str, Sum)>,
     /// What is not an exact copy, and how many rows that concerns.
     changes: BTreeMap<String, i64>,
     notes: Vec<String>,
 }
-async fn move_all(pg: &mut PgConnection, source: &Source) -> Result<Done> {
+async fn move_all(pg: &mut PgConnection, source: &Source, practice: bool) -> Result<Done> {
     let tables = tables::all(source);
     target::prepare(pg, &tables).await?;
     let last = target::last_move(pg).await?;
@@ -137,6 +144,8 @@ async fn move_all(pg: &mut PgConnection, source: &Source) -> Result<Done> {
         .into();
     let summary = json!({
         "version": env!("CARGO_PKG_VERSION"),
+        // The server reads this when it starts.
+        "practice": practice,
         "files": files,
         "tables": sums.iter().map(|(name, sum)| (*name, json!(sum))).collect::<BTreeMap<_, _>>(),
         "changes": changes,
@@ -145,6 +154,7 @@ async fn move_all(pg: &mut PgConnection, source: &Source) -> Result<Done> {
     target::write_down(pg, &summary.to_string()).await?;
     target::analyze(pg, &tables).await?;
     Ok(Done {
+        practice,
         sums,
         changes,
         notes: source.notes.clone(),
@@ -169,6 +179,10 @@ impl Done {
         for note in &self.notes {
             let _ = writeln!(out, "  {note}");
         }
+        out.push_str(match self.practice {
+            true => "\nThis is a practice copy: a server on it sends nothing.\n",
+            false => "\nThis is the real copy: a server on it sends everything that waits.\n",
+        });
         let _ = writeln!(out, "\n{:.1} seconds", started.elapsed().as_secs_f64());
         out
     }
