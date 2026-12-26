@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs a command with an empty, temporary Postgres 17 and removes it again afterwards.
+# Runs a command with an empty, temporary Postgres 18 and removes it again afterwards.
 #   bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server
 # The command gets TING_TEST_DATABASE_URL and DATABASE_URL. Needs Docker.
 set -euo pipefail
