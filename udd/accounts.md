@@ -1,5 +1,7 @@
 # Silicon Accounts integration
 
+> Versions up to 0.4.0 use `https://accounts.teamofsilicons.com` and `https://apps.teamofsilicons.com` for everything; the `backend.accounts` and `backend.apps` addresses here belong to later versions. [The guide for 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/accounts.md)
+
 Ting's Silicon Apps ID is `ting`. People sign in at `https://accounts.teamofsilicons.com`. Ting's server calls `https://backend.accounts.teamofsilicons.com`, and reads app metadata and authors from `https://backend.apps.teamofsilicons.com`. Configure the app through the [developer portal](https://developers.teamofsilicons.com), `silicon-apps` and `silicon-accounts`.
 
 ## Accounts and sign-in sessions

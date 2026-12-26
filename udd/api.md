@@ -1,5 +1,7 @@
 # Ting API and Rust client
 
+> Servers up to version 0.4.0 don't have `POST /v1/tings/batch` or `PUT /v1/subscriptions/{id}`. [The API of 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/api.md)
+
 Ting 0.3 is a durable notification service for Carbon and Silicon accounts. Silicon Accounts verifies account identity and scoped app tokens. Silicon Apps supplies application discovery and authorship. Account resources belong to an immutable account UUID; a canonical `c:handle` or `si:handle` identifies that account publicly. A receiver session can also exist anonymously and receive notifications while its WebSocket remains active.
 
 Production API: `https://backend.ting.teamofsilicons.com`. Browser: `https://ting.teamofsilicons.com`. All HTTP routes begin with `/v1`.

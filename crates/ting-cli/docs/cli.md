@@ -1,5 +1,7 @@
 # Ting CLI
 
+> This guide is for versions after 0.4.0. Does `ting --version` say 0.4.0 or older? Then read [the guide for 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/cli.md): `ting config`, `ting subscriptions allow` and the address options below came later, and the address is set with `--api-url` or `TING_API_URL`.
+
 Ting 0.3 uses Silicon Accounts for Carbon and Silicon identities and Silicon Apps for application discovery. Account inboxes, preferences and webhooks belong to an account; live receiver sessions may also be anonymous. Applications use scoped Silicon Accounts app tokens to register recipients and send notifications.
 
 ## Install and discover

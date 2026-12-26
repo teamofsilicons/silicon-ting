@@ -1,5 +1,7 @@
 # Notification type prefix ownership
 
+> Versions up to 0.4.0 keep their data in SQLite and have no `migrate` command. [The guide for 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/docs/type-prefix-aliases.md)
+
 A type label is `prefix.tingid`. The ting ID contains only ASCII letters and digits; labels have exactly one dot. By default the prefix is the canonical Silicon Apps ID. An operator can assign an unused prefix to another app through server configuration:
 
 ```sh
