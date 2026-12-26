@@ -1,0 +1,27 @@
+-- Ting 0.4.0: the tables that Store::open creates, copied from crates/ting-server/src/store.rs.
+PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS types(ctx TEXT,app TEXT,name TEXT,description TEXT,PRIMARY KEY(ctx,name));
+CREATE INDEX IF NOT EXISTS accounts_types_app ON types(ctx,app,name);
+CREATE TABLE IF NOT EXISTS type_namespaces(ctx TEXT NOT NULL,prefix TEXT NOT NULL,owner_app TEXT NOT NULL,PRIMARY KEY(ctx,prefix));
+CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,ctx TEXT,app TEXT,recipient TEXT,active INTEGER,UNIQUE(ctx,app,recipient));
+CREATE TABLE IF NOT EXISTS preferences(ctx TEXT,recipient TEXT,app TEXT,scope TEXT,enabled INTEGER,PRIMARY KEY(ctx,recipient,app,scope));
+CREATE TABLE IF NOT EXISTS tings(id TEXT PRIMARY KEY,ctx TEXT,app TEXT,recipient TEXT,type TEXT,created TEXT,body TEXT,silent INTEGER,read INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS accounts_inbox ON tings(ctx,recipient,created,id);
+CREATE INDEX IF NOT EXISTS accounts_ting_age ON tings(created);
+CREATE INDEX IF NOT EXISTS accounts_sent ON tings(ctx,app,created,id);
+CREATE TABLE IF NOT EXISTS keys(ctx TEXT,owner TEXT,kind TEXT,key TEXT,fingerprint TEXT,response TEXT,expires INTEGER,PRIMARY KEY(ctx,owner,kind,key));
+CREATE TABLE IF NOT EXISTS hooks(id TEXT PRIMARY KEY,ctx TEXT,recipient TEXT,state TEXT,receiver TEXT,session TEXT);
+CREATE INDEX IF NOT EXISTS accounts_hooks_owner ON hooks(ctx,recipient);
+CREATE TABLE IF NOT EXISTS deliveries(hook TEXT,message TEXT,offered INTEGER DEFAULT 0,offer_receiver TEXT,delivery INTEGER DEFAULT 0,read INTEGER DEFAULT 0,last_offer INTEGER DEFAULT 0,PRIMARY KEY(hook,message),FOREIGN KEY(hook) REFERENCES hooks(id),FOREIGN KEY(message) REFERENCES tings(id));
+CREATE TABLE IF NOT EXISTS cursors(id TEXT PRIMARY KEY,binding TEXT,position INTEGER,boundary TEXT,expires INTEGER);
+CREATE TABLE IF NOT EXISTS login_attempts(id TEXT PRIMARY KEY,next TEXT,expires INTEGER);
+CREATE TABLE IF NOT EXISTS type_schemas(ctx TEXT,name TEXT,schema TEXT NOT NULL,PRIMARY KEY(ctx,name));
+CREATE TABLE IF NOT EXISTS ting_preferences(ctx TEXT,recipient TEXT,app TEXT,scope TEXT,mode TEXT NOT NULL,PRIMARY KEY(ctx,recipient,app,scope));
+CREATE TABLE IF NOT EXISTS receiver_sessions(id TEXT PRIMARY KEY,created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS receiver_accounts(receiver TEXT,ctx TEXT,recipient TEXT,auth_session TEXT,PRIMARY KEY(receiver,ctx,recipient),FOREIGN KEY(receiver) REFERENCES receiver_sessions(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS receiver_accounts_owner ON receiver_accounts(ctx,recipient);
+CREATE TABLE IF NOT EXISTS session_deliveries(receiver TEXT,message TEXT,batch TEXT,PRIMARY KEY(receiver,message),FOREIGN KEY(receiver) REFERENCES receiver_sessions(id) ON DELETE CASCADE,FOREIGN KEY(message) REFERENCES tings(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS silent_state(message TEXT PRIMARY KEY,sent INTEGER NOT NULL DEFAULT 0,FOREIGN KEY(message) REFERENCES tings(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS silent_schedules(ctx TEXT,recipient TEXT,enabled INTEGER NOT NULL DEFAULT 1,time TEXT NOT NULL DEFAULT '09:00',timezone TEXT NOT NULL DEFAULT 'UTC',next_at INTEGER NOT NULL,default_pending INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(ctx,recipient));
+CREATE INDEX IF NOT EXISTS silent_schedules_due ON silent_schedules(enabled,next_at);
+ALTER TABLE deliveries ADD COLUMN digest INTEGER NOT NULL DEFAULT 0;
