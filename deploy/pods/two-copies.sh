@@ -46,7 +46,7 @@ sql() { docker exec "$n-db" psql -U ting -d "${2:-ting}" -Atc "$1"; }
 
 docker run -d --name "$n-services" --network "$n" --network-alias backend.accounts.teamofsilicons.com \
   --network-alias backend.apps.teamofsilicons.com --network-alias accounts.teamofsilicons.com --network-alias apps.teamofsilicons.com -v "$n-certs:/certs" "$n-tools" python -u /services.py > /dev/null
-for _ in $(seq 60); do docker logs "$n-services" 2>&1 | grep -q ready && break; sleep 0.5; done
+for _ in $(seq 60); do docker logs "$n-services" 2>&1 | grep ready >/dev/null && break; sleep 0.5; done
 docker run -d --name "$n-tester" --network "$n" -v "$n-certs:/certs:ro" -e TING_ACCOUNTS_WEBHOOK_SECRET=made-up-webhook-secret -e KEEP_GOING="${KEEP_GOING:-}" \
   "$n-tools" sleep 86400 > /dev/null
 
