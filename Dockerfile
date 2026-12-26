@@ -2,7 +2,7 @@
 # Ting's backend as one small image: `serve` runs it, `migrate` prepares the database once before a new
 # version, and /move-data copies an old SQLite server into Postgres. Nothing else is inside: no shell, no
 # website, no settings and no secrets. deploy/pods/README.md says how to run it.
-FROM rust:1.101.0-trixie AS build
+FROM rust:1.100.1-trixie AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
