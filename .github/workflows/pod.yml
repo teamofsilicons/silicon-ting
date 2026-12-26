@@ -58,8 +58,15 @@ jobs:
         run: PART=copies bash deploy/pods/two-copies.sh ting-pod 2>&1 | tee "$RUNNER_TEMP/copies"
       - if: always()
         run: grep -q "^All checks passed" "$RUNNER_TEMP/copies" || python3 .github/show-failure.py "$RUNNER_TEMP/copies"
+      - name: The data of a server with SQLite moves
+        if: always()
+        shell: bash
+        run: |
+          { bash deploy/pods/old.sh ting-old && OLD_IMAGE=ting-old PART=moved bash deploy/pods/two-copies.sh ting-pod; } 2>&1 | tee "$RUNNER_TEMP/moved"
+      - if: always()
+        run: grep -q "^All checks passed" "$RUNNER_TEMP/moved" || python3 .github/show-failure.py "$RUNNER_TEMP/moved"
       - name: What passed
         if: always()
         run: |
-          passed=$(grep -hE "^  ok |^The image|  idle|connections of each|FAILED" "$RUNNER_TEMP"/{one,calls,copies} | cut -c1-300 | head -c 3500)
+          passed=$(grep -hE "^  ok |^The image|  idle|connections of each|FAILED" "$RUNNER_TEMP"/{one,calls,copies,moved} | cut -c1-300 | head -c 3500)
           echo "::notice title=Checks::${passed//$'\n'/%0A}"

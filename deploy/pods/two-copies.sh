@@ -3,7 +3,8 @@
 #
 #   bash deploy/pods/two-copies.sh [IMAGE]
 #
-# Without IMAGE it builds one. PART=one, copies or calls runs only that part. The checks are in two_copies.py and every_call.py. Accounts and Apps are stand-ins (services.py).
+# Without IMAGE it builds one. PART=one, copies, calls or moved runs only that part. The checks are in two_copies.py, every_call.py and moved.py.
+# With OLD_IMAGE, an image of the last version with SQLite (old.sh builds it), it also moves that server's data. Accounts and Apps are stand-ins (services.py).
 # The network has no way out, no port is opened on this computer, and everything is removed at the end, also after a failure.
 set -Eeuo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,7 +14,7 @@ image="${1:-$n}"
 clean() {
   docker ps -aq --filter "name=^$n-" | xargs docker rm -fv > /dev/null 2>&1 || true
   docker network rm "$n" > /dev/null 2>&1 || true
-  docker volume rm "$n-certs" > /dev/null 2>&1 || true
+  docker volume rm "$n-certs" "$n-old" > /dev/null 2>&1 || true
   docker rmi "$n-tools" > /dev/null 2>&1 || true
   [ "$image" != "$n" ] || docker rmi "$n" > /dev/null 2>&1 || true
 }
@@ -154,5 +155,31 @@ for c in 1 2; do
   if docker logs "$n-$c" 2>&1 | grep -E 'ting_[0-9a-f]{64}|sap_|slt_|sar_|Grüße' | head -3 | grep .; then echo "FAILED: the log of copy $c holds a token or a message"; exit 1; fi
 done
 echo "  ok    no token and no message text in the logs"
+fi
+if [ -n "${OLD_IMAGE:-}" ] && [ "${PART:-moved}" = moved ]; then
+echo "A server with SQLite is used, and then its data moves to Postgres"
+docker rm -f "$n-1" "$n-2" > /dev/null 2>&1 || true
+docker volume create "$n-old" > /dev/null
+docker run -d --name "$n-1" --network-alias ting-1 --network-alias ting-2 "${settings[@]}" -v "$n-old:/data" -e RUST_LOG=info -e TING_BIND=0.0.0.0:8080 -e TING_DATABASE_PATH=/data/ting.sqlite "$OLD_IMAGE" > /dev/null
+for _ in $(seq 100); do docker exec "$n-tester" python -c "import urllib.request as u; u.urlopen('http://ting-1:8080/healthz', timeout=1)" > /dev/null 2>&1 && break; sleep 0.2; done
+step moved fill
+docker stop "$n-1" > /dev/null
+docker rm "$n-1" > /dev/null
+# The same as sqlite3's .backup: whole files without a -wal file.
+docker run --rm --network none -v "$n-old:/data" "$n-tools" python -c '
+import os, sqlite3
+os.mkdir("/data/copy")
+for name in ("ting.sqlite", "ting.sqlite.auth"):
+    old, new = sqlite3.connect("/data/" + name), sqlite3.connect("/data/copy/" + name)
+    old.backup(new); new.close(); old.close()'
+for database in practice moved; do
+  docker exec "$n-db" psql -qU postgres -c "CREATE DATABASE $database OWNER ting"
+  migrate "$database" > /dev/null
+  extra=(); [ "$database" = moved ] || extra=(--practice)
+  moved=$(docker run --rm "${settings[@]}" -v "$n-old:/data:ro" -e DATABASE_URL="postgres://ting@db/$database" --entrypoint /move-data "$image" ${extra[@]+"${extra[@]}"} --from /data/copy/ting.sqlite 2>&1) || { echo "FAILED: $moved"; exit 1; }
+  copy 1
+  if [ "$database" = practice ]; then step moved practice; else copy 2; step moved goes_on; fi
+  docker rm -f "$n-1" "$n-2" > /dev/null 2>&1 || true
+done
 fi
 echo "All checks passed."

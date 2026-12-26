@@ -15,7 +15,8 @@ Nothing here is live yet: today's server still uses SQLite and the files in `dep
 | `two-copies.sh` | What `test.sh` runs: one copy that stops and crashes, two copies, and every API call |
 | `with-postgres.sh` | Runs a command with an empty temporary Postgres, for the Rust tests |
 | `services.py` | Stand-ins for Accounts and Apps, with made-up people |
-| `ting_test.py`, `two_copies.py`, `every_call.py` | The checks |
+| `old.sh NAME` | Builds an image of the last version with SQLite. `OLD_IMAGE=NAME PART=moved two-copies.sh IMAGE` then uses that server, moves its data and goes on with it |
+| `ting_test.py`, `two_copies.py`, `every_call.py`, `moved.py` | The checks |
 
 ## Try it on your own computer
 
