@@ -2246,7 +2246,8 @@ impl Store {
             return Ok(None);
         };
         // Compare the stored serialized fingerprint, not a JSON string value.
-        if fingerprint != b.to_string() {
+        let asked = b.to_string();
+        if fingerprint != asked {
             return Err(conflict(
                 "idempotency_conflict",
                 "The webhook key belongs to a different creation request.",
