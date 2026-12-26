@@ -332,6 +332,9 @@ def again():
     check([t["id"] for t in inbox(ada)] == state["inbox"], "the same inbox")
     check(want(send("c:ada", {"n": "once"}, k=state["key"], copy=2), 200).body == state["answer"], "an old key gets its old answer")
     receiver = Receiver(ada, state["hook"], pick=lambda: 2)
+    print("DEBUG rebound", receiver.live.copy, receiver.attached, receiver.live.closed,
+          want(call("GET", "/v1/webhooks", token=ada, copy=2), 200).body,
+          receiver.live.events[-5:], flush=True)
     until("everything that waited", lambda: set(state["waiting"]) <= set(receiver.times), 30)
     in_order(receiver.order, "the webhook")
     receiver.stop()
