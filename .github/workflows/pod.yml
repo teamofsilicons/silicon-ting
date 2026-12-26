@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pod:
+  tests:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,7 +25,22 @@ jobs:
         with:
           toolchain: 1.98.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Backend and move-data tests
-        run: bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server -p silicon-ting-move-data
+        shell: bash
+        run: bash deploy/pods/with-postgres.sh cargo test --locked --no-fail-fast -p silicon-ting-server -p silicon-ting-move-data 2>&1 | tee "$RUNNER_TEMP/log"
+      - if: failure()
+        run: python3 .github/show-failure.py "$RUNNER_TEMP/log"
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Two copies of the image, and every API call
-        run: bash deploy/pods/two-copies.sh
+        shell: bash
+        run: bash deploy/pods/two-copies.sh 2>&1 | tee "$RUNNER_TEMP/log"
+      - if: failure()
+        run: python3 .github/show-failure.py "$RUNNER_TEMP/log"
