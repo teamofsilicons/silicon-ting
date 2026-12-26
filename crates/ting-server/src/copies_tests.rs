@@ -379,8 +379,13 @@ async fn a_lost_wake_up_is_found_by_the_sweep() {
     // The other way round: what the database does not know any more is closed.
     change(&first, "DELETE FROM receiver_sessions").await;
     copies::sweep(&first.app).await.unwrap();
-    within(5, async { while socket.next_event().await.is_ok() {} }).await;
-    assert!(!socket.is_connected());
+    within(5, async {
+        while socket.next_event().await.is_ok() {}
+        while socket.is_connected() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

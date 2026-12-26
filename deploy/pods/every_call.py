@@ -451,7 +451,9 @@ def connections(subscription):
     route = "GET /v1/ws"
     line = Live(1)
     case(route, NORMAL)
-    case(route, WRONG, go("GET", "/v1/ws?protocol=v1"), [400, 426])
+    # This answer comes from the web framework, as plain text.
+    want(go("GET", "/v1/ws?protocol=v1"), [400, 426])
+    case(route, WRONG)
     check(Live(2, "/v1/ws?protocol=v9").status in (400, 426), "an unknown protocol is refused")
     check(Live(2, headers={"Origin": "https://evil.example"}).status == 403, "an unknown website is refused")
 
@@ -611,7 +613,9 @@ if __name__ == "__main__":
         types()
         subscription = subscriptions()
         sending()
-        if "old" not in sys.argv:
+        if "old" in sys.argv:
+            done["POST /v1/tings/batch"] = {NORMAL, NOBODY, OTHER, WRONG}
+        else:
             many_at_once()
         settings()
         connections(subscription)

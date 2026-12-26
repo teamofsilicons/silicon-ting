@@ -364,10 +364,12 @@ impl Accepted {
                 .execute(&mut *tx)
                 .await?;
             let quiet = self.recipients.iter().zip(&self.silent);
-            let quiet: BTreeSet<_> = quiet.filter(|(_, silent)| **silent).collect();
-            for (recipient, _) in quiet {
-                Store::ensure_schedule(tx, ctx, recipient).await?;
-            }
+            let quiet: BTreeSet<&str> = quiet
+                .filter(|(_, silent)| **silent)
+                .map(|(recipient, _)| recipient.as_str())
+                .collect();
+            let quiet: Vec<&str> = quiet.into_iter().collect();
+            Store::ensure_schedules(tx, ctx, &quiet).await?;
         }
         if self.silent.contains(&false) {
             sqlx::query("INSERT INTO deliveries(hook,message) SELECT h.id,u.i FROM unnest($1::text[],$2::text[],$3::boolean[],$4::text[]) u(i,r,s,o) JOIN hooks h ON h.ctx=$5 AND h.recipient=u.r WHERE NOT u.s AND (u.o IS NULL OR h.receiver=u.o)")
@@ -867,7 +869,7 @@ impl Store {
         }
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT recipient,receiver FROM receiver_accounts WHERE ctx=$1 AND recipient=ANY($2)
-             UNION ALL SELECT r,s.id FROM unnest($2::text[]) r JOIN receiver_sessions s ON r='session:'||s.id WHERE NOT EXISTS(SELECT 1 FROM receiver_accounts a WHERE a.receiver=s.id)
+             UNION ALL SELECT r,s.id FROM unnest($2::text[]) r JOIN receiver_sessions s ON s.id=substr(r,9) WHERE starts_with(r,'session:') AND NOT EXISTS(SELECT 1 FROM receiver_accounts a WHERE a.receiver=s.id)
              ORDER BY 1,2",
         )
         .bind(ctx)
@@ -948,7 +950,9 @@ impl Store {
                 .fetch_all(&mut *tx)
                 .await?;
             for (name, schema) in rows {
-                schemas.insert(name, v::schema(&decode(&schema)?)?);
+                // A broken one is a problem only for the tings that use it.
+                let schema = decode(&schema).and_then(|schema| v::schema(&schema));
+                schemas.insert(name, schema);
             }
         }
 
@@ -989,6 +993,7 @@ impl Store {
             }
             let answer: Result<(u16, Value)> = (|| {
                 let schema = schemas.get(draft.typ).ok_or_else(Error::not_found)?;
+                let schema = schema.as_ref().map_err(Clone::clone)?;
                 if !schema.is_valid(&draft.body["data"]) {
                     return Err(v_err(
                         "data does not match this notification type's schema.",
@@ -1442,22 +1447,22 @@ impl Store {
             .bind(tings)
             .execute(&mut *tx)
             .await?;
-        Self::ensure_schedule(tx, ctx, recipient).await
+        Self::ensure_schedules(tx, ctx, &[recipient]).await
     }
-    /// Gives a recipient the usual schedule if there is none. The recipient is locked.
-    async fn ensure_schedule(tx: &mut PgConnection, ctx: &str, recipient: &str) -> Result<()> {
-        let (exists, now): (bool, i64) = sqlx::query_as(concat!(
-            "SELECT EXISTS(SELECT 1 FROM silent_schedules WHERE ctx=$1 AND recipient=$2),",
+    /// Gives each recipient without a schedule the usual one. The recipients are locked.
+    async fn ensure_schedules(tx: &mut PgConnection, ctx: &str, recipients: &[&str]) -> Result<()> {
+        let (missing, now): (Vec<String>, i64) = sqlx::query_as(concat!(
+            "SELECT ARRAY(SELECT r FROM unnest($2::text[]) r WHERE NOT EXISTS(SELECT 1 FROM silent_schedules s WHERE s.ctx=$1 AND s.recipient=r)),",
             epoch!()
         ))
         .bind(ctx)
-        .bind(recipient)
+        .bind(recipients)
         .fetch_one(&mut *tx)
         .await?;
-        if !exists {
-            sqlx::query("INSERT INTO silent_schedules(ctx,recipient,next_at,default_pending) VALUES($1,$2,$3,true) ON CONFLICT DO NOTHING")
+        if !missing.is_empty() {
+            sqlx::query("INSERT INTO silent_schedules(ctx,recipient,next_at,default_pending) SELECT $1,r,$3,true FROM unnest($2::text[]) r ON CONFLICT DO NOTHING")
                 .bind(ctx)
-                .bind(recipient)
+                .bind(missing)
                 .bind(next_schedule("09:00", "UTC", now)?)
                 .execute(tx)
                 .await?;
@@ -1521,7 +1526,7 @@ impl Store {
             .await?;
         if row.is_none() {
             db::lock_recipients(tx, &p.context, &[&p.id]).await?;
-            Self::ensure_schedule(tx, &p.context, &p.id).await?;
+            Self::ensure_schedules(tx, &p.context, &[&p.id]).await?;
             row = sqlx::query_as(SCHEDULE)
                 .bind(&p.context)
                 .bind(&p.id)
@@ -1585,7 +1590,7 @@ impl Store {
         for (ctx, owner) in &owners {
             transaction!(db, |tx| {
                 db::lock_recipients(&mut tx, ctx, &[owner]).await?;
-                Self::ensure_schedule(&mut tx, ctx, owner).await
+                Self::ensure_schedules(&mut tx, ctx, &[owner]).await
             })?;
         }
         Ok(())

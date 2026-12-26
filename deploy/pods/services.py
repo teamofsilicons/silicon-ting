@@ -147,10 +147,11 @@ def certificate():
     names = ",".join(f"DNS:{host}" for host in HOSTS)
     run = lambda *args: subprocess.run(["openssl", *args], check=True, capture_output=True)
     run("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2", "-subj", "/CN=Ting test CA",
-        "-keyout", "/tmp/ca.key", "-out", "/certs/ca.pem")
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", "/tmp/ca.key", "-out", "/certs/ca.pem")
     run("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", "/CN=stand-in", "-keyout", "/tmp/s.key", "-out", "/tmp/s.csr")
     with open("/tmp/ext", "w") as f:
-        f.write(f"subjectAltName={names}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
+        f.write(f"subjectAltName={names}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n"
+                "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
     run("x509", "-req", "-in", "/tmp/s.csr", "-CA", "/certs/ca.pem", "-CAkey", "/tmp/ca.key", "-days", "2", "-extfile", "/tmp/ext", "-out", "/tmp/s.pem")
 
 

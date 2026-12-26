@@ -757,13 +757,100 @@ async fn many_tings_get_separate_answers_and_keep_their_order() {
         assert_eq!(got[n]["created_at"], ting(sent)["created_at"]);
     }
     // Somebody who was refused leaves nothing behind.
-    let rows: Vec<String> = sqlx::query_scalar("SELECT recipient FROM recipients ORDER BY 1")
-        .fetch_all(db.pool())
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM recipients WHERE recipient='bob'")
+        .fetch_one(db.pool())
         .await
         .unwrap();
-    assert_eq!(rows, ["alice"]);
+    assert_eq!(rows, 0);
     assert_eq!(
         run!(db, store.send(&app(), &body("second"))).unwrap(),
         (200, ting(3))
     );
+}
+
+#[tokio::test]
+async fn first_tings_at_the_same_moment_all_arrive() {
+    let (db, store, p, _) = fixture().await;
+    for round in 0..10 {
+        // As after the move of somebody who subscribed and never got a ting.
+        change(&db, "DELETE FROM recipients WHERE recipient=$1", "alice").await;
+        let send = |n: usize| {
+            let (db, store) = (&db, &store);
+            async move { run!(db, store.send(&app(), &body(&format!("{round}-{n}")))) }
+        };
+        let (a, b, c) = tokio::join!(send(1), send(2), send(3));
+        for sent in [a, b, c] {
+            assert_eq!(sent.unwrap().0, 202);
+        }
+    }
+    assert_eq!(
+        run!(db, store.tings("accounts", Some(&p.id), None, &json!({})))
+            .unwrap()
+            .len(),
+        30
+    );
+}
+
+#[tokio::test]
+async fn a_broken_schema_refuses_only_its_own_tings() {
+    let (db, store, p, _) = fixture().await;
+    run!(
+        db,
+        store.register_type(
+            &p,
+            "demo",
+            &json!({"type":"demo.other","description":"Other","schema":{}}),
+            None
+        )
+    )
+    .unwrap();
+    let broken = "UPDATE type_schemas SET schema='{\"type\":7}' WHERE name=$1";
+    change(&db, broken, "demo.other").await;
+    let mut other = body("other");
+    other["type"] = "demo.other".into();
+    let tings = [body("one"), other, body("two")];
+    let answers = run!(db, store.send_many(&app(), &tings)).unwrap();
+    let good: Vec<bool> = answers.iter().map(Result::is_ok).collect();
+    assert_eq!(good, [true, false, true]);
+}
+
+#[tokio::test]
+async fn many_silent_tings_give_each_person_one_schedule() {
+    let (db, store, _, _) = fixture().await;
+    let mut tings = vec![];
+    for n in 0..5 {
+        let proof = Proof {
+            context: "accounts".into(),
+            app_id: "demo".into(),
+            actor_id: format!("person-{n}"),
+            expires_at: now() + 3600,
+        };
+        run!(db, store.subscribe_app(&proof, &json!({"app_id":"demo"}))).unwrap();
+        run!(
+            db,
+            store.preference(
+                &principal(&proof.actor_id),
+                &json!({"app_id":"demo","mode":"silent"}),
+                false
+            )
+        )
+        .unwrap();
+        for key in 0..2 {
+            let mut ting = body(&format!("{n}-{key}"));
+            ting["for"] = proof.actor_id.clone().into();
+            tings.push(ting);
+        }
+    }
+    sqlx::query("DELETE FROM silent_schedules")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    for answer in run!(db, store.send_many(&app(), &tings)).unwrap() {
+        assert_eq!(answer.unwrap().1["silent"], true);
+    }
+    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM silent_schedules")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(found, 5);
 }

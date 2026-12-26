@@ -259,16 +259,14 @@ pub async fn next_times(
             break;
         }
         if attempt == 1 {
-            // Every subscription makes this row. Only data from before may still miss it.
-            let added = sqlx::query("INSERT INTO recipients(ctx,recipient) SELECT DISTINCT g.ctx,g.recipient FROM grants g WHERE g.ctx=$1 AND g.app=$2 AND g.recipient=ANY($3) AND g.active ORDER BY 2 ON CONFLICT DO NOTHING")
+            // Every subscription makes this row. Only data from before may still miss it. If another
+            // transaction adds it right now, this waits and adds nothing, and then the row is there.
+            sqlx::query("INSERT INTO recipients(ctx,recipient) SELECT DISTINCT g.ctx,g.recipient FROM grants g WHERE g.ctx=$1 AND g.app=$2 AND g.recipient=ANY($3) AND g.active ORDER BY 2 ON CONFLICT DO NOTHING")
                 .bind(ctx)
                 .bind(app)
                 .bind(&recipients)
                 .execute(&mut *tx)
                 .await?;
-            if added.rows_affected() == 0 {
-                break;
-            }
         }
         let rows: Vec<(String, Vec<String>)> = sqlx::query_as(concat!(
             "WITH locked AS MATERIALIZED (SELECT recipient FROM recipients WHERE ctx=$1 AND recipient=ANY($2) ORDER BY recipient FOR UPDATE)
