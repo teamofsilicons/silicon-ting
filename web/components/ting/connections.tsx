@@ -44,7 +44,8 @@ function Connections() {
           <Avatar name={subscription.app_id} size="sm" />
           <div className={styles.rowText}><strong>{subscription.app_id}</strong><p className="mono">{subscription.id}</p></div>
           <Badge size="sm" tone={subscription.active ? 'success' : 'neutral'}>{subscription.active ? 'Connected' : 'Revoked'}</Badge>
-          {subscription.active ? <Button variant="danger" size="sm" onClick={() => setRevoke({ open: true, subscription })}>Revoke access</Button> : null}
+          {subscription.active ? <Button variant="danger" size="sm" onClick={() => setRevoke({ open: true, subscription })}>Revoke access</Button>
+            : <Button variant="secondary" size="sm" disabled={busy} onClick={() => void action(() => api(apiPath(`subscriptions/${enc(subscription.id)}`), 'PUT', { active: true }), 'Application access allowed again.')}>Allow again</Button>}
         </div>
         {subscription.active ? <div className={styles.requiredDelivery}>
           <Switch

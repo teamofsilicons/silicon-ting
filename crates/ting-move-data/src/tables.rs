@@ -119,8 +119,10 @@ pub fn all(source: &Source) -> Vec<Table> {
                 Main,
                 "grants",
                 1,
-                "id ctx app recipient active:flag",
-                format!("SELECT id,ctx,app,recipient,active,rowid,NULL FROM grants WHERE {NO_SESSION} ORDER BY id"),
+                "id ctx app recipient active:flag off_by_recipient:flag",
+                // The old server did not write down who switched an app off. As the recipient's own
+                // choice it stays off until they change it, so nobody gets tings they did not want.
+                format!("SELECT id,ctx,app,recipient,active,CASE active WHEN 0 THEN 1 ELSE 0 END,rowid,NULL FROM grants WHERE {NO_SESSION} ORDER BY id"),
             )
         },
         Table {

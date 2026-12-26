@@ -139,6 +139,8 @@ struct Rules {
     modes: HashMap<(String, String, String), String>,
     /// Recipient and app.
     subscribed: HashSet<(String, String)>,
+    /// The recipient switched the app off.
+    off: HashSet<(String, String)>,
     required: HashSet<(String, String)>,
     without_digest: HashSet<String>,
 }
@@ -159,7 +161,7 @@ impl Rules {
         }
         let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
             "SELECT 'mode',recipient,app,scope,mode FROM ting_preferences WHERE ctx=$1 AND recipient=ANY($2) AND (app='' OR app=ANY($3))
-             UNION ALL SELECT 'subscribed',recipient,app,'','' FROM grants WHERE ctx=$1 AND recipient=ANY($2) AND app=ANY($3) AND active
+             UNION ALL SELECT CASE WHEN active THEN 'subscribed' ELSE 'off' END,recipient,app,'','' FROM grants WHERE ctx=$1 AND recipient=ANY($2) AND app=ANY($3) AND (active OR off_by_recipient)
              UNION ALL SELECT 'required',recipient,app,'','' FROM preferences WHERE ctx=$1 AND recipient=ANY($2) AND app=ANY($3) AND scope='delivery:required' AND enabled
              UNION ALL SELECT 'without digest',recipient,'','','' FROM silent_schedules WHERE ctx=$1 AND recipient=ANY($2) AND NOT enabled",
         )
@@ -175,6 +177,9 @@ impl Rules {
                 }
                 "subscribed" => {
                     rules.subscribed.insert((recipient, app));
+                }
+                "off" => {
+                    rules.off.insert((recipient, app));
                 }
                 "required" => {
                     rules.required.insert((recipient, app));
@@ -677,14 +682,20 @@ impl Store {
             ));
         }
         db::lock_recipients(tx, &p.context, &[&p.actor_id]).await?;
-        let old: Option<(String, bool)> =
-            sqlx::query_as("SELECT id,active FROM grants WHERE ctx=$1 AND app=$2 AND recipient=$3")
-                .bind(&p.context)
-                .bind(&p.app_id)
-                .bind(&p.actor_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let (sid, status) = if let Some((sid, active)) = old {
+        let old: Option<(String, bool, bool)> = sqlx::query_as("SELECT id,active,off_by_recipient FROM grants WHERE ctx=$1 AND app=$2 AND recipient=$3")
+            .bind(&p.context)
+            .bind(&p.app_id)
+            .bind(&p.actor_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some((sid, _, true)) = old {
+            // They switched this app off. It stays off, whatever the app sends.
+            return Ok((
+                200,
+                json!({"id":sid,"app_id":p.app_id,"for":p.actor_id,"active":false,"required_delivery":false}),
+            ));
+        }
+        let (sid, status) = if let Some((sid, active, _)) = old {
             sqlx::query("UPDATE grants SET active=true WHERE id=$1")
                 .bind(&sid)
                 .execute(&mut *tx)
@@ -767,6 +778,20 @@ impl Store {
             active && Self::required_delivery_enabled(tx, &p.context, &app, &p.id).await?;
         Ok(json!({"id":sid,"app_id":app,"for":p.id,"enabled":required}))
     }
+    /// The recipient switches an app on again.
+    pub async fn allow(&self, tx: &mut PgConnection, p: &Principal, sid: &str) -> Result<Value> {
+        db::lock_recipients(tx, &p.context, &[&p.id]).await?;
+        let app: Option<String> = sqlx::query_scalar("UPDATE grants SET active=true,off_by_recipient=false WHERE ctx=$1 AND id=$2 AND recipient=$3 RETURNING app")
+            .bind(&p.context)
+            .bind(sid)
+            .bind(&p.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let app = app.ok_or_else(Error::not_found)?;
+        let required = Self::required_delivery_enabled(tx, &p.context, &app, &p.id).await?;
+        Ok(json!({"id":sid,"app_id":app,"for":p.id,"active":true,"required_delivery":required}))
+    }
+    /// Ends a subscription. If the recipient does it, only they can start it again.
     pub async fn revoke(
         &self,
         tx: &mut PgConnection,
@@ -784,10 +809,13 @@ impl Store {
             .await?;
         let (owner, app) = grant.ok_or_else(Error::not_found)?;
         db::lock_recipients(tx, ctx, &[&owner]).await?;
-        sqlx::query("UPDATE grants SET active=false WHERE id=$1")
-            .bind(sid)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE grants SET active=false,off_by_recipient=off_by_recipient OR $2 WHERE id=$1",
+        )
+        .bind(sid)
+        .bind(recipient.is_some())
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM preferences WHERE ctx=$1 AND recipient=$2 AND app=$3 AND scope='delivery:required'")
             .bind(ctx)
             .bind(&owner)
@@ -1016,8 +1044,9 @@ impl Store {
                         "Use an active session for this recipient.",
                     ));
                 }
+                let off = rules.off.contains(&(recipient.clone(), app.to_owned()));
                 let created = created
-                    .filter(|_| rules.subscribed(&recipient, app))
+                    .filter(|_| off || rules.subscribed(&recipient, app))
                     .ok_or_else(|| {
                         Error::new(
                             403,
@@ -1026,6 +1055,10 @@ impl Store {
                             "The recipient must subscribe; anonymous sessions register app_ids over WebSocket.",
                         )
                     })?;
+                if off {
+                    // Like every other block, so that apps neither try again nor register again.
+                    return Ok(accepted.add(draft, recipient, to, created, "blocked"));
+                }
                 if draft.required && !rules.required(&recipient, app) {
                     return Err(Error::new(
                         403,

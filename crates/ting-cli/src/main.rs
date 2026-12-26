@@ -90,7 +90,7 @@ fn cli() -> Command {
  .subcommand(command("logout","Revoke this profile's session and stop its local forwarding"))
  .subcommand(group("apps","Inspect Silicon Apps applications").subcommand(page(command("list","List visible applications"))))
  .subcommand(group("types","Manage application notification types").subcommand(page(app(command("list","List application types")).mut_arg("app",|a|a.required(true)))).subcommand(app(command("register","Register a notification type")).arg(a("type").required(true)).arg(a("description").required(true)).arg(a("schema").required(true).help("JSON Schema object or boolean, or @path to a JSON file")).arg(flag("app-token-stdin").conflicts_with("app-token-file").help("Register with a types.manage App verification proof from stdin")).arg(a("app-token-file").help("Register with a types.manage App verification proof from a private file"))).subcommand(app(command("update","Update a type description or schema")).arg(a("type").required(true)).arg(a("description")).arg(a("schema"))))
- .subcommand(group("subscriptions","Manage permission to receive from an application").subcommand(proof(app(command("register","Prepare or execute a recipient-approved subscription registration")).arg(a("for")),true)).subcommand(proof(page(app(command("list","List recipient grants or prepare an app query")).arg(a("for"))),false)).subcommand(proof(app(command("revoke","Revoke a grant as recipient or authorized app")).arg(arg("id")),false)).subcommand(command("required-delivery","Inspect or opt in to required automation delivery").arg(arg("id").required(true)).arg(a("enabled").value_parser(["true","false"]))))
+ .subcommand(group("subscriptions","Manage permission to receive from an application").subcommand(proof(app(command("register","Prepare or execute a recipient-approved subscription registration")).arg(a("for")),true)).subcommand(proof(page(app(command("list","List recipient grants or prepare an app query")).arg(a("for"))),false)).subcommand(proof(app(command("revoke","Revoke a grant as recipient or authorized app")).arg(arg("id")),false)).subcommand(command("allow","Switch an app on again that you had switched off").arg(arg("id").required(true))).subcommand(command("required-delivery","Inspect or opt in to required automation delivery").arg(arg("id").required(true)).arg(a("enabled").value_parser(["true","false"]))))
  .subcommand(proof(command("send","Prepare or submit one independently authorized notification").arg(a("type")).arg(a("for")).arg(a("from")).arg(a("session-id")).arg(a("key")).arg(a("data")).arg(a("metadata")).arg(a("delivery").value_parser(["required"])).arg(a("transport").value_parser(["http","websocket"]).default_value("http")),false))
  .subcommand(group("sent","Inspect and update application sent history using a Silicon Accounts app token").subcommand(proof(page(filters(command("list","Prepare or execute a sent query")).arg(a("for"))),false)).subcommand(proof(app(command("get","Prepare or execute a full sent-record query")).arg(arg("id")).arg(a("deliveries-cursor")),false)).subcommands(["mark-read","mark-unread"].map(|name|proof(app(command(name,"Prepare or execute a read-state change for this app's sent tings")).arg(arg("ids").num_args(1..=100)).arg(a("key").help("Unique operation key; use a new key for each new state change")),false))))
  .subcommand(group("inbox","Read durable recipient notification history").subcommand(page(filters(command("list","List one page; reading output does not mark it read")).arg(flag("silent").conflicts_with("all")).arg(flag("all")))).subcommand(command("get","Get a full ting without marking it read").arg(arg("id").required(true))).subcommand(command("mark-read","Mark explicitly viewed tings as read").arg(arg("ids").required(true).num_args(1..=100))))
@@ -767,6 +767,15 @@ async fn run(root: &ArgMatches) -> Result<Value> {
                         segment(required(m, "id")?)
                     ),
                     enabled.map(|value| json!({"enabled": value == "true"})),
+                )
+                .await
+            } else if sub == "allow" {
+                recipient(
+                    &client,
+                    &profile,
+                    "PUT",
+                    &format!("{base}/subscriptions/{}", segment(required(m, "id")?)),
+                    Some(json!({"active": true})),
                 )
                 .await
             } else if sub == "list" {

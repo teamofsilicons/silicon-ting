@@ -122,9 +122,12 @@ A recipient can inspect and revoke their grants with their saved login:
 ```sh
 ting subscriptions list --app dm
 ting subscriptions revoke SUBSCRIPTION_ID
+ting subscriptions allow SUBSCRIPTION_ID
 ting subscriptions required-delivery SUBSCRIPTION_ID
 ting subscriptions required-delivery SUBSCRIPTION_ID --enabled true
 ```
+
+**An app that the recipient revoked stays off.** The app cannot switch itself on again by registering; only `allow` does that, or "Allow again" on the website.
 
 Apps can use the same preparation flow to query or revoke their own grants:
 

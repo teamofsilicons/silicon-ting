@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, key, ok, send, sign_in, slt, uid, until, want
+from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, uid, until, want
 
 NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "wrong input"
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
@@ -32,6 +32,7 @@ ROUTES = {
     "POST /v1/subscriptions/query": {},
     "POST /v1/subscriptions/revoke": {},
     "GET /v1/subscriptions": {},
+    "PUT /v1/subscriptions/{id}": {},
     "DELETE /v1/subscriptions/{id}": {WRONG: "an unknown id is the case of somebody else"},
     "GET /v1/subscriptions/{id}/required-delivery": {},
     "PUT /v1/subscriptions/{id}/required-delivery": {},
@@ -268,8 +269,36 @@ def subscriptions():
     nobody(route, "DELETE", f"/v1/subscriptions/{three}")
     case(route, OTHER, go("DELETE", f"/v1/subscriptions/{three}", token=ben), 404, "not_found")
     case(route, NORMAL, go("DELETE", f"/v1/subscriptions/{three}", token=ada), 200)
+    route = "PUT /v1/subscriptions/{id}"
+    if "old" in sys.argv:
+        done[route] = {NORMAL, NOBODY, OTHER, WRONG}
+    else:
+        stays_off(route, three)
     ok("asking, listing, required delivery and revoking, by the person and by the app")
     return one
+
+
+def stays_off(route, sid):
+    """Ada switched "hook" off. Whatever the app does, only Ada can switch it on again."""
+    path, on = f"/v1/subscriptions/{sid}", {"active": True}
+    add_type("hook", "hook.eventReceived")
+    hook = lambda: send("c:ada", {}, app="hook", kind="hook.eventReceived", copy=2)
+    before = len(inbox(ada))
+    for _ in range(2):
+        check(want(hook(), 202)["status"] == "blocked", "the app is blocked")
+        again = want(go("POST", "/v1/subscriptions", {"app_id": "hook"}, app_token("hook", "subscriptions.register", user="c:ada")), 200)
+        check(again["id"] == sid and again["active"] is False, "an app cannot switch itself on again", again)
+        want(go("POST", "/v1/subscriptions/revoke", {"id": sid}, app_token("hook", "subscriptions.revoke")), 200)
+    nobody(route, "PUT", path, on)
+    case(route, OTHER, go("PUT", path, on, ben), 404, "not_found")
+    want(go("PUT", path, on, app_token("hook", "subscriptions.register", user="c:ada")), 401)
+    case(route, WRONG, go("PUT", path, {"active": False}, ada), 400, "invalid_input")
+    check(want(hook(), 202)["status"] == "blocked", "the app is still blocked")
+    check(case(route, NORMAL, go("PUT", path, on, ada), 200)["active"] is True, "on again")
+    check(len(inbox(ada)) == before, "nothing from the time when it was off comes later")
+    check(want(hook(), 202)["status"] == "accepted" and len(inbox(ada)) == before + 1, "the app may send again")
+    want(go("DELETE", path, token=ada), 200)
+    ok("an app that the person switched off stays off until the person switches it on")
 
 
 def sending():
@@ -569,7 +598,10 @@ def connections(subscription):
     case(route, WRONG)
 
     want(go("DELETE", f"/v1/subscriptions/{subscription}", token=ada), 200)
-    want(send("c:ada", {}), 403, "recipient_not_registered")
+    if "old" in sys.argv:
+        want(send("c:ada", {}), 403, "recipient_not_registered")
+    else:
+        check(want(send("c:ada", {}), 202)["status"] == "blocked", "blocked after she switched the app off")
     route = "DELETE /v1/webhooks/{id}"
     nobody(route, "DELETE", path)
     case(route, OTHER, go("DELETE", path, token=ben), 404, "not_found")

@@ -32,6 +32,7 @@ CREATE TABLE grants(
     app text COLLATE "C" NOT NULL,
     recipient text COLLATE "C" NOT NULL,
     active boolean NOT NULL,
+    off_by_recipient boolean NOT NULL DEFAULT false, -- then only they can switch it on again, not the app
     UNIQUE(ctx, app, recipient)
 );
 CREATE INDEX grants_recipient ON grants(ctx, recipient);

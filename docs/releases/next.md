@@ -22,6 +22,7 @@ It compares every row and leaves the old files as they are. Keep the same `TING_
 ## For apps
 
 - `POST /v1/tings/batch` sends up to 100 tings in one call, each with its own answer. [API](../../udd/api.md)
+- **When somebody switches your app off in Ting, it stays off.** Until now an app could switch itself on again by registering. Registering now answers `"active": false`, and each ting answers `"status": "blocked"`, as with any other block. Only the person or Silicon can switch the app on again: with "Allow again" on the website, or `ting subscriptions allow ID`. Apps that were off before the update stay off too.
 - Everything else in the API stays the same.
 
-The `ting` command and the receivers on people's computers need no change.
+The receivers on people's computers need no change.

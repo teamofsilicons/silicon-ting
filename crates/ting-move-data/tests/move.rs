@@ -27,7 +27,7 @@ const TABLES: &[(&str, usize, &str)] = &[
     ("types", 2, "ctx name app description"),
     ("type_schemas", 2, "ctx name schema"),
     ("type_namespaces", 2, "ctx prefix owner_app"),
-    ("grants", 1, "id ctx app recipient active:f"),
+    ("grants", 1, "id ctx app recipient active:f"), // off_by_recipient is checked below
     ("preferences", 4, "ctx recipient app scope enabled:f"),
     ("ting_preferences", 4, "ctx recipient app scope mode"),
     (
@@ -536,6 +536,17 @@ async fn everything_arrives_as_after_a_restart_of_the_old_server() {
         6000 / 11 + 2
     );
     assert_eq!(new.number("SELECT count(*) FROM tings WHERE session_id='receiver_1' AND position('\"session_id\":\"receiver_1\"' in body)=0").await, 0);
+    // Who had an app off keeps it off, until they change it themselves.
+    assert_eq!(
+        new.number("SELECT count(*) FROM grants WHERE off_by_recipient AND NOT active")
+            .await,
+        4
+    );
+    assert_eq!(
+        new.number("SELECT count(*) FROM grants WHERE off_by_recipient=active")
+            .await,
+        0
+    );
     // recipients: one row for each that has tings, with the newest time.
     assert_eq!(new.rows("recipients").await, 20 + 3);
     let newest = |i: usize| created((0..6000).rfind(|n| n % 20 == i).unwrap());

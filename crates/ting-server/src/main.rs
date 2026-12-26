@@ -788,6 +788,15 @@ async fn signed_in(
                 .await?;
             Ok((200, out))
         }
+        ("PUT", ["subscriptions", sid]) => {
+            v::fields(b, &["active"], &["active"])?;
+            if b["active"] != true {
+                return Err(Error::invalid(
+                    "active must be true. DELETE switches an app off.",
+                ));
+            }
+            Ok((200, store.allow(tx, p, sid).await?))
+        }
         ("GET" | "PUT", ["subscriptions", sid, "required-delivery"]) => {
             let enabled = if *method == "PUT" {
                 v::fields(b, &["enabled"], &["enabled"])?;

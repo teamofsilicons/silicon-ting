@@ -934,3 +934,33 @@ async fn a_digest_written_to_a_lost_connection_stays_open() {
         .unwrap();
     assert!(!sent);
 }
+
+#[tokio::test]
+async fn an_app_cannot_undo_the_off_of_its_recipient() {
+    let (db, store, p, sid) = fixture().await;
+    let proof = Proof {
+        context: p.context.clone(),
+        app_id: "demo".into(),
+        actor_id: p.id.clone(),
+        expires_at: now() + 3600,
+    };
+    let app_id = json!({"app_id":"demo"});
+    // The app ends it: then it can start it again.
+    run!(db, store.revoke("accounts", &sid, None, Some("demo"))).unwrap();
+    let refused = run!(db, store.send(&app(), &body("ended"))).unwrap_err();
+    assert_eq!(refused.body["error"]["code"], "recipient_not_registered");
+    let again = run!(db, store.subscribe_app(&proof, &app_id)).unwrap();
+    assert_eq!((again.0, &again.1["active"]), (201, &json!(true)));
+    // Alice switches it off: then only she can.
+    run!(db, store.revoke("accounts", &sid, Some(&p.id), None)).unwrap();
+    run!(db, store.revoke("accounts", &sid, None, Some("demo"))).unwrap();
+    let again = run!(db, store.subscribe_app(&proof, &app_id)).unwrap();
+    assert_eq!((again.0, &again.1["active"]), (200, &json!(false)));
+    // Apps already know this answer, and do not try again.
+    change(&db, "DELETE FROM recipients WHERE recipient=$1", "alice").await;
+    let off = run!(db, store.send(&app(), &body("off"))).unwrap();
+    assert_eq!((off.0, &off.1["status"]), (202, &json!("blocked")));
+    assert!(run!(db, store.allow(&principal("bob"), &sid)).is_err());
+    run!(db, store.allow(&p, &sid)).unwrap();
+    assert_eq!(run!(db, store.send(&app(), &body("on"))).unwrap().0, 202);
+}

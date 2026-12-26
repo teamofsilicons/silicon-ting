@@ -62,6 +62,8 @@ Content-Type: application/json
 
 The optional `for` assertion must resolve to the token's delegated account. Retain the subscription ID from the response. Query grants with `{ "app_id": "dm", "for": "si:assistant", "limit": 50 }`; `for` is optional. Revoke with `{ "app_id": "dm", "id": "subscription-id" }`.
 
+**A recipient's "off" stays off.** If they switched your app off in Ting, registering again answers 200 with `"active": false`, and each ting answers `"status": "blocked"`: nobody gets it, now or later. Only the recipient can switch your app on again. The error `recipient_not_registered` means that there is no subscription, or that your app ended it.
+
 All authorization failure paths must fail closed. App tokens are sent only to the configured HTTPS API and never in URL parameters, prepared request files, logs or notification data.
 
 ## Send and idempotency
@@ -132,7 +134,8 @@ Existing three-part type definitions and history are preserved for inspection. N
 | Route | Method | Purpose |
 | --- | --- | --- |
 | `/v1/subscriptions` | GET | List the signed-in account's sender grants. |
-| `/v1/subscriptions/{id}` | DELETE | Revoke an owned grant. |
+| `/v1/subscriptions/{id}` | DELETE | Revoke an owned grant. It stays off until the recipient changes it. |
+| `/v1/subscriptions/{id}` | PUT | Allow an app again: `{ "active": true }`. |
 | `/v1/subscriptions/{id}/required-delivery` | GET | Inspect required-delivery opt-in. |
 | `/v1/subscriptions/{id}/required-delivery` | PUT | Set `{ "enabled": true }` or false. |
 | `/v1/preferences` | GET | List explicit preference overrides. |
