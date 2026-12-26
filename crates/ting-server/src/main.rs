@@ -1,6 +1,15 @@
+//! The Ting backend. `serve` answers requests and may run as several copies on one database;
+//! `migrate` prepares the database before a new version starts.
+#[macro_use]
+mod db;
+#[cfg(test)]
+#[macro_use]
+mod testing;
 mod auth;
+mod copies;
+#[cfg(test)]
+mod copies_tests;
 mod error;
-mod migration;
 mod namespaces;
 mod store;
 #[cfg(test)]
@@ -19,17 +28,23 @@ use axum::{
 };
 use error::{Error, Result};
 use serde_json::{Value, json};
-use std::{env, sync::Arc};
+use sqlx::PgConnection;
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use ting_client::endpoints::{
     ACCOUNTS_BACKEND, APPS_BACKEND, Endpoint, Saved, TING_BACKEND, TING_PAGES, refuse_removed_names,
 };
-use tokio::sync::{Mutex, Notify};
 use validation as v;
 
 #[derive(Clone)]
 pub struct Config {
     pub type_prefix_aliases: namespaces::Prefixes,
-    pub database_path: String,
     pub encryption_key: String,
     pub accounts_url: String,
     pub accounts_app_id: String,
@@ -41,7 +56,11 @@ pub struct Config {
     pub repository_url: String,
     pub docs_url: String,
     pub rust_package: String,
+    /// How long a stopping copy keeps serving, until the load balancer sends nobody any more.
+    pub drain: Duration,
 }
+/// The longest that stopping takes, with `drain`.
+const STOP_WITHIN: Duration = Duration::from_secs(24);
 /// The addresses this server uses; see `ting_client::endpoints` for how each one is chosen.
 const ADDRESSES: [&Endpoint; 4] = [&TING_BACKEND, &TING_PAGES, &ACCOUNTS_BACKEND, &APPS_BACKEND];
 fn command() -> clap::Command {
@@ -50,23 +69,59 @@ fn command() -> clap::Command {
             "The Ting backend. Secrets and storage are set in the environment; see .env.example.",
         )
         .version(env!("CARGO_PKG_VERSION"))
+        .subcommand(clap::Command::new("serve").about("Answers requests. This is also the default"))
+        .subcommand(clap::Command::new("migrate").about(
+            "Creates or updates the tables in DATABASE_URL. Run it before `serve` of a new version",
+        ))
         .args(ADDRESSES.map(|endpoint| {
             clap::Arg::new(endpoint.name)
                 .long(endpoint.name)
                 .value_name("URL")
+                .global(true)
                 .help(format!(
                     "Overrides {}, then `ting config set {}`, then {}",
                     endpoint.env, endpoint.name, endpoint.default
                 ))
         }))
 }
+fn required(k: &str) -> anyhow::Result<String> {
+    let s = env::var(k).map_err(|_| anyhow::anyhow!("{k} is required"))?;
+    anyhow::ensure!(!s.is_empty(), "{k} must not be empty");
+    Ok(s)
+}
+/// A whole number from the environment.
+fn number(k: &str, default: u32, allowed: std::ops::RangeInclusive<u32>) -> anyhow::Result<u32> {
+    let Some(s) = env::var(k).ok().filter(|s| !s.is_empty()) else {
+        return Ok(default);
+    };
+    s.parse()
+        .ok()
+        .filter(|n| allowed.contains(n))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "{k} must be a number from {} to {}",
+                allowed.start(),
+                allowed.end()
+            )
+        })
+}
+fn type_prefix_aliases() -> anyhow::Result<namespaces::Prefixes> {
+    namespaces::Prefixes::parse(
+        &env::var("TING_TYPE_PREFIX_ALIASES").unwrap_or_else(|_| "{}".into()),
+    )
+}
+fn database() -> anyhow::Result<db::Db> {
+    anyhow::ensure!(
+        env::var_os("TING_DATABASE_PATH").is_none(),
+        "TING_DATABASE_PATH is no longer used: copy that SQLite file into Postgres with `ting-move-data`, remove the setting and set DATABASE_URL."
+    );
+    db::Db::new(
+        &required("DATABASE_URL")?,
+        number("TING_DATABASE_CONNECTIONS", 5, 2..=100)?,
+    )
+}
 impl Config {
     fn load(flags: &clap::ArgMatches, saved: &Saved) -> anyhow::Result<Self> {
-        fn required(k: &str) -> anyhow::Result<String> {
-            let s = env::var(k).map_err(|_| anyhow::anyhow!("{k} is required"))?;
-            anyhow::ensure!(!s.is_empty(), "{k} must not be empty");
-            Ok(s)
-        }
         let address = |endpoint: &Endpoint| -> anyhow::Result<String> {
             let flag = flags.get_one::<String>(endpoint.name).map(String::as_str);
             let address = endpoint.resolve(flag, saved)?;
@@ -78,10 +133,7 @@ impl Config {
         let browser_origins =
             browser_origins(&env::var("TING_BROWSER_ORIGINS").unwrap_or_default())?;
         Ok(Self {
-            type_prefix_aliases: namespaces::Prefixes::parse(
-                &env::var("TING_TYPE_PREFIX_ALIASES").unwrap_or_else(|_| "{}".into()),
-            )?,
-            database_path: env::var("TING_DATABASE_PATH").unwrap_or("ting.sqlite".into()),
+            type_prefix_aliases: type_prefix_aliases()?,
             encryption_key: required("TING_ENCRYPTION_KEY")?,
             accounts_url: address(&ACCOUNTS_BACKEND)?,
             accounts_app_id: "ting".into(),
@@ -93,6 +145,7 @@ impl Config {
             browser_origins,
             repository_url: "https://github.com/teamofsilicons/silicon-ting".into(),
             rust_package: "silicon-ting-client".into(),
+            drain: Duration::from_secs(number("TING_DRAIN_SECONDS", 5, 0..=15)?.into()),
         })
     }
 }
@@ -120,13 +173,28 @@ fn browser_origins(s: &str) -> anyhow::Result<Vec<String>> {
 }
 pub struct App {
     pub config: Config,
+    pub db: db::Db,
     pub auth: auth::Auth,
     pub store: store::Store,
     pub hub: ws::Hub,
-    pub changed: Notify,
-    pub mutations: Mutex<()>,
+    pub copy: copies::Copy,
+    pub stopping: AtomicBool,
 }
 pub type Shared = Arc<App>;
+impl App {
+    /// Registers this copy in the database. `copies::start` keeps it registered.
+    pub async fn new(config: Config, db: db::Db) -> anyhow::Result<Shared> {
+        Ok(Arc::new(Self {
+            auth: auth::Auth::new(&config, db.clone())?,
+            store: store::Store::new(&config.type_prefix_aliases),
+            hub: ws::Hub::default(),
+            copy: copies::Copy::register(&db).await?,
+            stopping: AtomicBool::new(false),
+            config,
+            db,
+        }))
+    }
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -135,73 +203,97 @@ async fn main() -> anyhow::Result<()> {
         .json()
         .init();
     let flags = command().get_matches();
+    if flags.subcommand_name() == Some("migrate") {
+        return migrate(&database()?, &type_prefix_aliases()?).await;
+    }
+    let stop = stop_signal()?;
     refuse_removed_names()?;
+    let db = database()?;
     let config = Config::load(&flags, &Saved::load()?)?;
-    let auth = auth::Auth::new(&config)?;
-    let store = store::Store::open(&config.database_path, &config.type_prefix_aliases)?;
-    let app = Arc::new(App {
-        config,
-        auth,
-        store,
-        hub: ws::Hub::default(),
-        changed: Notify::new(),
-        mutations: Mutex::new(()),
-    });
-    let maintenance = app.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        loop {
-            interval.tick().await;
-            maintenance.auth.retry_revocations().await;
-        }
-    });
-    let digests = app.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            interval.tick().await;
-            let _gate = digests.mutations.lock().await;
-            if let Err(error) = digests.store.queue_due_digests() {
-                tracing::error!(error=%error,"silent digest scheduling failed");
-            }
-        }
-    });
-    let retention = app.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
-        loop {
-            interval.tick().await;
-            let _gate = retention.mutations.lock().await;
-            let result: Result<()> = async {
-                for (ctx, recipient) in retention.store.expired_owners()? {
-                    retention
-                        .hub
-                        .invalidate(&retention, &ctx, &recipient, "preference_changed")
-                        .await?;
-                }
-                let removed = retention.store.prune()?;
-                if removed > 0 {
-                    tracing::info!(removed, "expired notification history");
-                }
-                Ok(())
-            }
-            .await;
-            if let Err(error) = result {
-                tracing::error!(error=%error,"notification retention cleanup failed");
-            }
-        }
-    });
-    let router = router(app);
+    db.require_migrated().await?;
+    store::Store::new(&config.type_prefix_aliases)
+        .check_prefixes(&db)
+        .await?;
+    let app = App::new(config, db).await?;
     let bind = env::var("TING_BIND").unwrap_or("127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!(%bind,"ting server listening");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    serve(app, listener, stop).await
+}
+async fn migrate(db: &db::Db, prefixes: &namespaces::Prefixes) -> anyhow::Result<()> {
+    db.migrate().await?;
+    let mut tx = db.begin().await?;
+    store::Store::new(prefixes).claim_prefixes(&mut tx).await?;
+    tx.commit().await?;
+    tracing::info!("the database is ready");
     Ok(())
+}
+/// Ends with Ctrl-C, or with SIGTERM from whatever runs this program. Counts from this call on.
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    #[cfg(unix)]
+    let mut terminate = {
+        use tokio::signal::unix::{SignalKind, signal};
+        signal(SignalKind::terminate())?
+    };
+    Ok(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        #[cfg(not(unix))]
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+async fn serve(
+    app: Shared,
+    listener: tokio::net::TcpListener,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
+    let timers = copies::start(&app);
+    let (quit, mut quitting) = tokio::sync::watch::channel(false);
+    let service = router(app.clone());
+    let mut server = tokio::spawn(async move {
+        axum::serve(listener, service)
+            .with_graceful_shutdown(async move {
+                let _ = quitting.wait_for(|quit| *quit).await;
+            })
+            .await
+    });
+    tokio::select! {
+        ended = &mut server => {
+            ended??;
+            anyhow::bail!("The server stopped listening");
+        }
+        () = stop => {}
+    }
+    let deadline = tokio::time::Instant::now() + STOP_WITHIN;
+    tracing::info!("stopping");
+    app.stopping.store(true, Ordering::SeqCst);
+    tokio::time::sleep(app.config.drain).await;
+    quit.send_replace(true);
+    let finished = tokio::time::timeout_at(deadline, async {
+        tokio::join!(&mut server, app.hub.close_slowly(Duration::from_secs(4)))
+    })
+    .await;
+    if finished.is_err() {
+        tracing::warn!("some requests or connections did not end in time");
+    }
+    drop(timers);
+    let _ = tokio::time::timeout(Duration::from_secs(1), app.copy.leave(&app.db)).await;
+    tracing::info!("stopped");
+    Ok(())
+}
+/// Whether this copy can work now. Accounts does not matter here: when it is slow, no copy is
+/// better than another.
+async fn ready(State(app): State<Shared>) -> Response {
+    let ready = !app.stopping.load(Ordering::SeqCst) && app.db.answers().await;
+    let (status, text) = if ready {
+        (200, "ready")
+    } else {
+        (503, "not_ready")
+    };
+    response(status, json!({"status":text,"service":"ting"}))
 }
 fn router(app: Shared) -> Router {
     Router::new()
@@ -211,6 +303,7 @@ fn router(app: Shared) -> Router {
                 Json(json!({"status":"ok","service":"ting","version":env!("CARGO_PKG_VERSION")}))
             }),
         )
+        .route("/readyz", get(ready))
         .route("/v1/ws", get(upgrade))
         .route("/v1/{*path}", any(http))
         .fallback(|| async { Error::not_found() })
@@ -487,12 +580,11 @@ async fn http(
             )
             .await?;
         if let Some(timezone) = timezone {
-            let _gate = app.mutations.lock().await;
-            app.store.initialize_timezone(
-                "accounts",
-                v::string(&result["identity"], "uuid", 255)?,
-                timezone,
-            )?;
+            let account = v::string(&result["identity"], "uuid", 255)?;
+            transaction!(app.db, |tx| app
+                .store
+                .initialize_timezone(&mut tx, "accounts", account, timezone)
+                .await)?;
         }
         let mut r = response(status, result.clone());
         r.headers_mut()
@@ -507,15 +599,12 @@ async fn http(
         }
         v::fields(&f, &["limit", "cursor"], &[])?;
         v::filters(&f)?;
-        return Ok(response(
-            200,
-            app.store.page(
-                app.store.types_for_app(aid)?,
-                &format!("public:types:{aid}"),
-                &f,
-                false,
-            )?,
-        ));
+        let binding = format!("public:types:{aid}");
+        let page = transaction!(app.db, |tx| {
+            let rows = app.store.types_for_app(&mut tx, aid).await?;
+            app.store.page(&mut tx, rows, &binding, &f, false).await
+        })?;
+        return Ok(response(200, page));
     }
     if method == Method::POST
         && [
@@ -536,11 +625,15 @@ async fn http(
         // Possession can revoke this exact opaque session even when Silicon Accounts access is
         // inactive; durable cleanup must not depend on live login authority.
         let id = auth::Auth::session_id(&token(&headers)?)?;
-        let result = app.auth.logout_by_id(&id).await;
-        app.hub
-            .invalidate_session(&app, &id, "session_expired")
-            .await?;
-        let mut r = response(200, result?);
+        let signed_out = app.auth.sign_out(&id).await;
+        transaction!(app.db, |tx| app
+            .store
+            .end_session(&mut tx, &id, None, "session_expired")
+            .await)?;
+        signed_out?;
+        // If Accounts does not answer, a timer asks again.
+        let _ = app.auth.revoke(&id).await;
+        let mut r = response(200, json!({"authenticated":false}));
         r.headers_mut().insert(
             "Set-Cookie",
             HeaderValue::from_static(
@@ -559,9 +652,12 @@ async fn http(
             .auth
             .app_authority(&headers, "/v1/app-types/register", &bytes, &b)
             .await?;
-        let _gate = app.mutations.lock().await;
-        app.auth.check_app(&authority)?;
-        let (status, body) = app.store.register_app_type(&authority, aid, &b)?;
+        let (status, body) = transaction!(app.db, |tx| {
+            app.auth.check_app(&authority)?;
+            app.store
+                .register_app_type(&mut tx, &authority, aid, &b)
+                .await
+        })?;
         return Ok(response(status, body));
     }
     let p = app.auth.authenticate(&token(&headers)?, &headers).await?;
@@ -569,12 +665,15 @@ async fn http(
         let timezone = timezone
             .to_str()
             .map_err(|_| Error::invalid("Invalid time zone header."))?;
-        let _gate = app.mutations.lock().await;
-        app.auth.check_session(&p)?;
-        app.store.initialize_timezone(&p.context, &p.id, timezone)?;
+        transaction!(app.db, |tx| {
+            app.auth.check_session(&mut tx, &p).await?;
+            app.store
+                .initialize_timezone(&mut tx, &p.context, &p.id, timezone)
+                .await
+        })?;
     }
     if path == "me" && method == Method::GET {
-        return Ok(response(200, app.auth.me(&p)?));
+        return Ok(response(200, app.auth.me(&p).await?));
     }
     if path == "preferences" {
         for value in [&mut f, &mut b] {
@@ -594,30 +693,6 @@ async fn http(
             app.auth.permission(&p, aid, true).await?;
             None
         }
-        _ => None,
-    };
-    // Serialize durable notification mutations on the single SQLite writer.
-    let _gate = app.mutations.lock().await;
-    app.auth.check_session(&p)?;
-    let binding = format!("{}:{}:{}", p.context, p.id, path);
-    match (method.as_str(), parts.as_slice()) {
-        ("GET", ["apps"]) => {
-            v::fields(&f, &["limit", "cursor"], &[])?;
-            let value = apps.unwrap();
-            let rows = value["items"].as_array().cloned().unwrap_or_default();
-            Ok(response(200, app.store.page(rows, &binding, &f, false)?))
-        }
-        ("POST", ["apps", aid, "types"]) => {
-            let (s, b) = app.store.register_type(&p, aid, &b, None)?;
-            Ok(response(s, b))
-        }
-        ("PATCH", ["apps", aid, "types", typ]) => {
-            if !app.config.type_prefix_aliases.owns(aid, typ)? {
-                return Err(Error::not_found());
-            }
-            let (s, b) = app.store.register_type(&p, aid, &b, Some(typ))?;
-            Ok(response(s, b))
-        }
         ("GET", ["subscriptions"]) => {
             v::fields(&f, &["app_id", "for", "limit", "cursor"], &[])?;
             if let Some(recipient) = f.get("for").and_then(Value::as_str)
@@ -625,153 +700,192 @@ async fn http(
             {
                 return Err(Error::not_found());
             }
-            Ok(response(
-                200,
-                app.store.page(
-                    app.store
-                        .grants(&p.context, Some(&p.id), f["app_id"].as_str())?,
-                    &binding,
-                    &f,
-                    false,
-                )?,
-            ))
+            None
+        }
+        _ => None,
+    };
+    let request = Request {
+        method: method.as_str(),
+        parts: &parts,
+        headers: &headers,
+        filters: &f,
+        body: &b,
+        apps: apps.as_ref(),
+        binding: format!("{}:{}:{}", p.context, p.id, path),
+    };
+    let (status, out) = transaction!(app.db, |tx| signed_in(&app, &mut tx, &p, &request).await)?;
+    Ok(response(status, out))
+}
+/// A request of somebody who signed in, after everything that Accounts and Apps had to say.
+struct Request<'a> {
+    method: &'a str,
+    parts: &'a [&'a str],
+    headers: &'a HeaderMap,
+    filters: &'a Value,
+    body: &'a Value,
+    apps: Option<&'a Value>,
+    binding: String,
+}
+/// Answers such a request inside one transaction.
+async fn signed_in(
+    app: &App,
+    tx: &mut PgConnection,
+    p: &auth::Principal,
+    request: &Request<'_>,
+) -> Result<(u16, Value)> {
+    let Request {
+        method,
+        parts,
+        headers,
+        filters: f,
+        body: b,
+        apps,
+        binding,
+    } = request;
+    let (store, ctx) = (&app.store, p.context.as_str());
+    if matches!((*method, *parts), ("POST" | "PATCH", ["webhooks", ..])) {
+        app.auth.hold_session(tx, p).await?;
+    } else {
+        app.auth.check_session(tx, p).await?;
+    }
+    match (*method, *parts) {
+        ("GET", ["apps"]) => {
+            v::fields(f, &["limit", "cursor"], &[])?;
+            let rows = apps
+                .and_then(|value| value["items"].as_array().cloned())
+                .unwrap_or_default();
+            Ok((200, store.page(tx, rows, binding, f, false).await?))
+        }
+        ("POST", ["apps", aid, "types"]) => store.register_type(tx, p, aid, b, None).await,
+        ("PATCH", ["apps", aid, "types", typ]) => {
+            if !app.config.type_prefix_aliases.owns(aid, typ)? {
+                return Err(Error::not_found());
+            }
+            store.register_type(tx, p, aid, b, Some(typ)).await
+        }
+        ("GET", ["subscriptions"]) => {
+            let rows = store
+                .grants(tx, ctx, Some(&p.id), f["app_id"].as_str())
+                .await?;
+            Ok((200, store.page(tx, rows, binding, f, false).await?))
         }
         ("DELETE", ["subscriptions", sid]) => {
-            let (out, recipient) = app.store.revoke(&p.context, sid, Some(&p.id), None)?;
-            app.hub
-                .invalidate(&app, &p.context, &recipient, "permission_changed")
+            let (out, recipient) = store.revoke(tx, ctx, sid, Some(&p.id), None).await?;
+            store
+                .invalidate(tx, ctx, &recipient, "permission_changed")
                 .await?;
-            Ok(response(200, out))
+            Ok((200, out))
         }
-        ("GET", ["subscriptions", sid, "required-delivery"])
-        | ("PUT", ["subscriptions", sid, "required-delivery"]) => {
-            let enabled = if method == Method::PUT {
-                v::fields(&b, &["enabled"], &["enabled"])?;
+        ("GET" | "PUT", ["subscriptions", sid, "required-delivery"]) => {
+            let enabled = if *method == "PUT" {
+                v::fields(b, &["enabled"], &["enabled"])?;
                 Some(
-                    v::optional_bool(&b, "enabled")?
+                    v::optional_bool(b, "enabled")?
                         .ok_or_else(|| Error::invalid("enabled must be a boolean."))?,
                 )
             } else {
-                v::fields(&f, &[], &[])?;
+                v::fields(f, &[], &[])?;
                 None
             };
-            let out = app.store.required_delivery(&p, sid, enabled)?;
+            let out = store.required_delivery(tx, p, sid, enabled).await?;
             if enabled.is_some() {
-                app.hub
-                    .invalidate(&app, &p.context, &p.id, "preference_changed")
+                store
+                    .invalidate(tx, ctx, &p.id, "preference_changed")
                     .await?;
-                app.changed.notify_waiters();
             }
-            Ok(response(200, out))
+            Ok((200, out))
         }
         ("GET", ["inbox"]) => {
             v::fields(
-                &f,
+                f,
                 &["app_id", "type", "read", "silent", "limit", "cursor"],
                 &[],
             )?;
-            let rows = app
-                .store
-                .tings(&p.context, Some(&p.id), f["app_id"].as_str(), &f)?;
-            Ok(response(200, app.store.page(rows, &binding, &f, true)?))
+            let rows = store
+                .tings(tx, ctx, Some(&p.id), f["app_id"].as_str(), f)
+                .await?;
+            Ok((200, store.page(tx, rows, binding, f, true).await?))
         }
-        ("GET", ["inbox", mid]) => Ok(response(
-            200,
-            app.store.ting(&p.context, mid, Some(&p.id), None)?,
-        )),
+        ("GET", ["inbox", mid]) => Ok((200, store.ting(tx, ctx, mid, Some(&p.id), None).await?)),
         ("POST", ["inbox", "read"]) => {
-            v::fields(&b, &["message_ids"], &["message_ids"])?;
-            let (out, expired) = app.store.read(&p, &v::ids(&b, "message_ids", false)?)?;
+            v::fields(b, &["message_ids"], &["message_ids"])?;
+            let ids = v::ids(b, "message_ids", false)?;
+            let (out, expired) = store.read(tx, p, &ids).await?;
             if expired {
-                app.hub
-                    .invalidate(&app, &p.context, &p.id, "preference_changed")
+                store
+                    .invalidate(tx, ctx, &p.id, "preference_changed")
                     .await?;
             }
-            app.hub.inbox_changed(&p.context, &p.id).await;
-            Ok(response(200, out))
+            db::inbox_changed(tx, ctx, &p.id).await?;
+            Ok((200, out))
         }
         ("GET", ["preferences"]) => {
             v::fields(
-                &f,
+                f,
                 &["app_id", "type", "from", "mode", "limit", "cursor"],
                 &[],
             )?;
-            v::filters(&f)?;
-            Ok(response(
-                200,
-                app.store
-                    .page(app.store.preferences(&p, &f)?, &binding, &f, false)?,
-            ))
+            v::filters(f)?;
+            let rows = store.preferences(tx, p, f).await?;
+            Ok((200, store.page(tx, rows, binding, f, false).await?))
         }
-        ("PUT", ["preferences"]) | ("DELETE", ["preferences"]) => {
-            let out = app.store.preference(
-                &p,
-                if method == Method::DELETE { &f } else { &b },
-                method == Method::DELETE,
-            )?;
-            app.hub
-                .invalidate(&app, &p.context, &p.id, "preference_changed")
+        ("PUT" | "DELETE", ["preferences"]) => {
+            let reset = *method == "DELETE";
+            let out = store
+                .preference(tx, p, if reset { f } else { b }, reset)
                 .await?;
-            Ok(response(200, out))
+            store
+                .invalidate(tx, ctx, &p.id, "preference_changed")
+                .await?;
+            Ok((200, out))
         }
         ("GET", ["sessions"]) => {
-            v::fields(&f, &["limit", "cursor"], &[])?;
-            v::filters(&f)?;
-            Ok(response(
-                200,
-                app.store
-                    .page(app.store.receiver_sessions(&p)?, &binding, &f, false)?,
-            ))
+            v::fields(f, &["limit", "cursor"], &[])?;
+            v::filters(f)?;
+            let rows = store.receiver_sessions(tx, p).await?;
+            Ok((200, store.page(tx, rows, binding, f, false).await?))
         }
         ("GET", ["silent-schedule"]) => {
-            v::fields(&f, &[], &[])?;
-            Ok(response(200, app.store.silent_schedule(&p)?))
+            v::fields(f, &[], &[])?;
+            Ok((200, store.silent_schedule(tx, p).await?))
         }
-        ("PUT", ["silent-schedule"]) => Ok(response(200, app.store.set_silent_schedule(&p, &b)?)),
+        ("PUT", ["silent-schedule"]) => Ok((200, store.set_silent_schedule(tx, p, b).await?)),
         ("GET", ["webhooks"]) => {
-            v::fields(&f, &["limit", "cursor"], &[])?;
-            Ok(response(
-                200,
-                app.store.page(app.store.hooks(&p)?, &binding, &f, false)?,
-            ))
+            v::fields(f, &["limit", "cursor"], &[])?;
+            let rows = store.hooks(tx, p).await?;
+            Ok((200, store.page(tx, rows, binding, f, false).await?))
         }
         ("POST", ["webhooks"]) => {
-            v::fields(&b, &["receiver_id"], &["receiver_id"])?;
-            let recv = v::string(&b, "receiver_id", 255)?;
-            let key = header(&headers, "Idempotency-Key")?;
-            if let Some(old) = app.store.hook_retry(&p, key, &b)? {
-                return Ok(response(200, old));
+            v::fields(b, &["receiver_id"], &["receiver_id"])?;
+            let recv = v::string(b, "receiver_id", 255)?;
+            let key = header(headers, "Idempotency-Key")?;
+            if let Some(old) = store.hook_retry(tx, p, key, b).await? {
+                return Ok((200, old));
             }
-            app.hub.authorized(recv, &p).await?;
-            let out = app.store.create_hook(&p, recv, key, &b)?;
-            app.changed.notify_waiters();
-            Ok(response(201, out))
+            db::lock_recipients(tx, ctx, &[&p.id]).await?;
+            store.authorized(tx, recv, p).await?;
+            Ok((201, store.create_hook(tx, p, recv, key, b).await?))
         }
         ("PATCH", ["webhooks", hid]) => {
-            v::fields(&b, &["receiver_id", "takeover"], &["receiver_id"])?;
-            let recv = v::string(&b, "receiver_id", 255)?;
-            let takeover = v::optional_bool(&b, "takeover")?.unwrap_or(false);
-            app.hub.authorized(recv, &p).await?;
-            let replaced = app
-                .store
-                .bind(&p, recv, &[hid.to_string()], true, takeover)?;
-            app.hub.pause_replaced(replaced, "binding_replaced").await;
-            app.changed.notify_waiters();
-            let out = app
-                .store
-                .hooks(&p)?
+            v::fields(b, &["receiver_id", "takeover"], &["receiver_id"])?;
+            let recv = v::string(b, "receiver_id", 255)?;
+            let takeover = v::optional_bool(b, "takeover")?.unwrap_or(false);
+            db::lock_recipients(tx, ctx, &[&p.id]).await?;
+            store.authorized(tx, recv, p).await?;
+            store
+                .bind(tx, p, recv, &[hid.to_string()], true, takeover)
+                .await?;
+            let out = store
+                .hooks(tx, p)
+                .await?
                 .into_iter()
                 .find(|x| x["id"] == *hid)
                 .ok_or_else(Error::not_found)?;
-            Ok(response(200, out))
+            Ok((200, out))
         }
         ("DELETE", ["webhooks", hid]) => {
-            if let Some(recv) = app.store.detach(&p, hid)? {
-                app.hub
-                    .pause_replaced(vec![(recv, hid.to_string())], "hook_detached")
-                    .await;
-            }
-            Ok(response(200, json!({"id":hid,"removed":true})))
+            store.detach(tx, p, hid).await?;
+            Ok((200, json!({"id":hid,"removed":true})))
         }
         _ => Err(Error::not_found()),
     }
@@ -794,87 +908,86 @@ pub async fn app_call(
     let b = &body;
     if path == "/v1/subscriptions" {
         let proof = app.auth.proof(headers, path, bytes).await?;
-        let _gate = app.mutations.lock().await;
-        app.auth.check_proof(&proof)?;
-        let out = app.store.subscribe_app(&proof, b)?;
-        app.changed.notify_waiters();
-        return Ok(out);
+        return transaction!(app.db, |tx| {
+            app.auth.check_proof(&proof)?;
+            app.store.subscribe_app(&mut tx, &proof, b).await
+        });
     }
     let p = app.auth.app_authority(headers, path, bytes, b).await?;
-    let _gate = app.mutations.lock().await;
-    app.auth.check_app(&p)?;
+    transaction!(app.db, |tx| {
+        app.auth.check_app(&p)?;
+        from_app(app, &mut tx, &p, path, b).await
+    })
+}
+/// Answers a request of an app that proved who it is, inside one transaction.
+async fn from_app(
+    app: &App,
+    tx: &mut PgConnection,
+    p: &auth::AppAuthority,
+    path: &str,
+    b: &Value,
+) -> Result<(u16, Value)> {
+    let (store, ctx) = (&app.store, p.context.as_str());
     match path {
         "/v1/tings" => {
-            let result = app.store.send(&p, b)?;
+            let result = store.send(tx, p, b).await?;
             if result.0 == 202
                 && result.1["status"] == "accepted"
                 && !result.1["silent"].as_bool().unwrap_or(true)
-                && let Some(recipient) = result.1["for"].as_str().or_else(|| b["for"].as_str())
+                && let Some(recipient) = result.1["for"].as_str()
             {
-                app.hub.inbox_changed(&p.context, recipient).await;
+                db::inbox_changed(tx, ctx, recipient).await?;
             }
-            app.changed.notify_waiters();
             Ok(result)
         }
         "/v1/subscriptions/query" => {
             v::fields(b, &["app_id", "for", "limit", "cursor"], &["app_id"])?;
-            proof_app(&p, b)?;
-            let rows = app
-                .store
-                .grants(&p.context, b["for"].as_str(), Some(&p.app_id))?;
-            Ok((
-                200,
-                app.store.page(
-                    rows,
-                    &format!("{}:{}:subscriptions", p.context, p.app_id),
-                    b,
-                    false,
-                )?,
-            ))
+            proof_app(p, b)?;
+            let rows = store
+                .grants(tx, ctx, b["for"].as_str(), Some(&p.app_id))
+                .await?;
+            let binding = format!("{ctx}:{}:subscriptions", p.app_id);
+            Ok((200, store.page(tx, rows, &binding, b, false).await?))
         }
         "/v1/subscriptions/revoke" => {
             v::fields(b, &["app_id", "id"], &["id"])?;
             if b.get("app_id").is_some() {
-                proof_app(&p, b)?;
+                proof_app(p, b)?;
             }
-            let (out, recipient) =
-                app.store
-                    .revoke(&p.context, v::string(b, "id", 255)?, None, Some(&p.app_id))?;
-            app.hub
-                .invalidate(app, &p.context, &recipient, "permission_changed")
+            let (out, recipient) = store
+                .revoke(tx, ctx, v::string(b, "id", 255)?, None, Some(&p.app_id))
+                .await?;
+            store
+                .invalidate(tx, ctx, &recipient, "permission_changed")
                 .await?;
             Ok((200, out))
         }
         "/v1/sent/read" => {
-            let (out, owners) = app.store.sent_read(&p, b)?;
+            let (out, owners) = store.sent_read(tx, p, b).await?;
             for (recipient, expired) in owners {
                 if expired {
-                    app.hub
-                        .invalidate(app, &p.context, &recipient, "preference_changed")
+                    store
+                        .invalidate(tx, ctx, &recipient, "preference_changed")
                         .await?;
                 }
-                app.hub.inbox_changed(&p.context, &recipient).await;
+                db::inbox_changed(tx, ctx, &recipient).await?;
             }
-            app.changed.notify_waiters();
             Ok((200, out))
         }
         "/v1/sent/query" => {
-            proof_app(&p, b)?;
-            let binding = format!("{}:{}:sent", p.context, p.app_id);
+            proof_app(p, b)?;
+            let binding = format!("{ctx}:{}:sent", p.app_id);
             if b.get("id").is_some() {
                 v::fields(b, &["app_id", "id", "deliveries_cursor"], &["app_id", "id"])?;
                 let mid = v::string(b, "id", 255)?;
-                let mut t = app.store.ting(&p.context, mid, None, Some(&p.app_id))?;
+                let mut t = store.ting(tx, ctx, mid, None, Some(&p.app_id)).await?;
                 let mut f = json!({"limit":100});
                 if let Some(c) = b.get("deliveries_cursor") {
                     f["cursor"] = c.clone()
                 }
-                let page = app.store.page(
-                    app.store.deliveries(mid)?,
-                    &format!("{binding}:{mid}:deliveries"),
-                    &f,
-                    false,
-                )?;
+                let rows = store.deliveries(tx, mid).await?;
+                let binding = format!("{binding}:{mid}:deliveries");
+                let page = store.page(tx, rows, &binding, &f, false).await?;
                 t["deliveries"] = page["items"].clone();
                 if let Some(c) = page.get("next_cursor") {
                     t["deliveries_next_cursor"] = c.clone()
@@ -887,10 +1000,10 @@ pub async fn app_call(
                     &["app_id"],
                 )?;
                 v::optional_bool(b, "read")?;
-                let rows = app
-                    .store
-                    .tings(&p.context, b["for"].as_str(), Some(&p.app_id), b)?;
-                Ok((200, app.store.page(rows, &binding, b, true)?))
+                let rows = store
+                    .tings(tx, ctx, b["for"].as_str(), Some(&p.app_id), b)
+                    .await?;
+                Ok((200, store.page(tx, rows, &binding, b, true).await?))
             }
         }
         _ => Err(Error::not_found()),
@@ -952,7 +1065,10 @@ async fn browser_login(app: &App, f: &Value) -> Result<Response> {
         popup_nonce: popup_nonce.map(str::to_owned),
     };
     let mut target = app.auth.sign_in_page().await?;
-    let state = app.store.login_attempt(&serde_json::to_string(&attempt)?)?;
+    let state = app
+        .store
+        .login_attempt(&app.db, &serde_json::to_string(&attempt)?)
+        .await?;
     let callback = format!("{}/v1/session/callback", app.config.public_origin);
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest(attempt.verifier.as_bytes()));
@@ -995,7 +1111,8 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
             "The sign-in state does not match this browser.",
         ));
     }
-    let attempt: BrowserLoginAttempt = serde_json::from_str(&app.store.read_login_attempt(state)?)?;
+    let attempt: BrowserLoginAttempt =
+        serde_json::from_str(&app.store.read_login_attempt(&app.db, state).await?)?;
     if f.get("error").is_some() {
         if let Some(nonce) = attempt.popup_nonce.as_deref() {
             return popup_login_response(app, nonce, false);
