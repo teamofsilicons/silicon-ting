@@ -1,9 +1,9 @@
 use super::*;
+use crate::testing::TestDatabase;
 use axum::{
     extract::Path,
     routing::{get, post},
 };
-use rusqlite::params;
 use std::path::PathBuf;
 const ACCOUNT: &str = "11111111-1111-4111-8111-111111111111";
 struct Directory(PathBuf);
@@ -17,9 +17,6 @@ impl Directory {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         Self(path)
-    }
-    fn database(&self) -> String {
-        self.0.join("ting.sqlite").to_str().unwrap().into()
     }
 }
 impl Drop for Directory {
@@ -80,117 +77,141 @@ fn prefix_configuration_is_explicit_and_unambiguous() {
         assert!(namespaces::Prefixes::parse(invalid).is_err());
     }
 }
-#[test]
-fn existing_namespace_ownership_cannot_be_stolen_or_removed() -> anyhow::Result<()> {
-    let directory = Directory::new();
-    let path = directory.database();
+/// Starts a new version with these prefixes: `ting-server migrate`, then `serve`.
+async fn open(db: &db::Db, prefixes: &namespaces::Prefixes) -> anyhow::Result<store::Store> {
+    migrate(db, prefixes).await?;
+    let store = store::Store::new(prefixes);
+    store.check_prefixes(db).await?;
+    Ok(store)
+}
+async fn text(db: &db::Db, sql: &'static str) -> anyhow::Result<String> {
+    Ok(sqlx::query_scalar(sql).fetch_one(db.pool()).await?)
+}
+async fn count(db: &db::Db, sql: &'static str) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(db.pool()).await?)
+}
+#[tokio::test]
+async fn existing_namespace_ownership_cannot_be_stolen_or_removed() -> anyhow::Result<()> {
     let p = principal();
     let default = namespaces::Prefixes::default();
-    let original = store::Store::open(&path, &default)?;
-    original.register_type(
+    let db = TestDatabase::new(&default).await;
+    let original = open(&db, &default).await?;
+    run!(db, original.register_type(
         &p,
         "cells",
         &json!({"type":"cells.databaseFailing","description":"Existing owner","schema":{"type":"object"}}),
         None,
-    )?;
-    drop(original);
-    assert!(store::Store::open(&path, &aliases()).is_err());
-    let db = rusqlite::Connection::open(&path)?;
-    assert_eq!(
-        db.query_row(
-            "SELECT app FROM types WHERE name='cells.databaseFailing'",
-            [],
-            |r| r.get::<_, String>(0)
-        )?,
-        "cells"
-    );
-    assert_eq!(
-        db.query_row(
-            "SELECT owner_app FROM type_namespaces WHERE prefix='cells'",
-            [],
-            |r| r.get::<_, String>(0)
-        )?,
-        "cells"
-    );
-    drop(db);
-    let directory = Directory::new();
-    let path = directory.database();
-    // Even an unused explicitly configured alias is durably reserved. A stale
-    // process opened before the reservation cannot subsequently claim that prefix.
-    let stale = store::Store::open(&path, &default)?;
-    let owner = store::Store::open(&path, &aliases())?;
+    ))?;
+    assert!(open(&db, &aliases()).await.is_err());
     assert!(
-        stale
-            .register_type(
-                &p,
-                "cells",
-                &json!({"type":"cells.databaseFailing","description":"Takeover","schema":{"type":"object"}}),
-                None
-            )
+        store::Store::new(&aliases())
+            .check_prefixes(&db)
+            .await
             .is_err()
     );
-    owner.register_type(
+    assert_eq!(
+        text(
+            &db,
+            "SELECT app FROM types WHERE name='cells.databaseFailing'"
+        )
+        .await?,
+        "cells"
+    );
+    assert_eq!(
+        text(
+            &db,
+            "SELECT owner_app FROM type_namespaces WHERE prefix='cells'"
+        )
+        .await?,
+        "cells"
+    );
+    let db = TestDatabase::new(&default).await;
+    // Even an unused explicitly configured alias is durably reserved. A stale
+    // process opened before the reservation cannot subsequently claim that prefix.
+    let stale = open(&db, &default).await?;
+    // A version with new prefixes does not serve before `migrate` has reserved them.
+    let early = store::Store::new(&aliases()).check_prefixes(&db).await;
+    assert!(
+        early
+            .unwrap_err()
+            .to_string()
+            .contains("ting-server migrate")
+    );
+    let owner = open(&db, &aliases()).await?;
+    assert!(
+        run!(db, stale.register_type(
+            &p,
+            "cells",
+            &json!({"type":"cells.databaseFailing","description":"Takeover","schema":{"type":"object"}}),
+            None
+        ))
+        .is_err()
+    );
+    run!(db, owner.register_type(
         &p,
         "silicon-cells",
         &json!({"type":"cells.databaseFailing","description":"Owned by actual app","schema":{"type":"object"}}),
         None,
-    )?;
-    drop(stale);
-    drop(owner);
-    assert!(store::Store::open(&path, &default).is_err());
+    ))?;
+    assert!(open(&db, &default).await.is_err());
     assert!(
-        store::Store::open(
-            &path,
+        open(
+            &db,
             &namespaces::Prefixes::parse(r#"{"cells":"unrelated"}"#)?
         )
+        .await
         .is_err()
     );
-    let reopened = store::Store::open(&path, &aliases())?;
-    assert_eq!(reopened.types_for_app("silicon-cells")?.len(), 1);
-    assert!(reopened.types_for_app("cells")?.is_empty());
+    let reopened = open(&db, &aliases()).await?;
+    assert_eq!(run!(db, reopened.types_for_app("silicon-cells"))?.len(), 1);
+    assert!(run!(db, reopened.types_for_app("cells"))?.is_empty());
     Ok(())
 }
-#[test]
-fn historical_senders_and_preferences_keep_canonical_app_identity() -> anyhow::Result<()> {
-    let directory = Directory::new();
-    let path = directory.database();
+#[tokio::test]
+async fn historical_senders_and_preferences_keep_canonical_app_identity() -> anyhow::Result<()> {
     let default = namespaces::Prefixes::default();
+    let db = TestDatabase::new(&default).await;
     let p = principal();
-    let old = store::Store::open(&path, &default)?;
-    old.preference(
-        &p,
-        &json!({"app_id":"cells","type":"cells.databaseFuture","enabled":false}),
-        false,
+    let old = open(&db, &default).await?;
+    run!(
+        db,
+        old.preference(
+            &p,
+            &json!({"app_id":"cells","type":"cells.databaseFuture","enabled":false}),
+            false,
+        )
     )?;
-    drop(old);
-    let mapped = store::Store::open(&path, &aliases())?;
+    let mapped = open(&db, &aliases()).await?;
     // A recipient may remove an old personal preference without gaining authority
     // to write a preference under a now-different type owner.
     assert!(
-        mapped
-            .preference(
+        run!(
+            db,
+            mapped.preference(
                 &p,
                 &json!({"app_id":"cells","type":"cells.databaseFuture","enabled":true}),
                 false
             )
-            .is_err()
+        )
+        .is_err()
     );
-    mapped.preference(
-        &p,
-        &json!({"app_id":"cells","type":"cells.databaseFuture"}),
-        true,
+    run!(
+        db,
+        mapped.preference(
+            &p,
+            &json!({"app_id":"cells","type":"cells.databaseFuture"}),
+            true,
+        )
     )?;
-    assert!(mapped.preferences(&p, &json!({}))?.is_empty());
-    drop(mapped);
-    let directory = Directory::new();
-    let path = directory.database();
-    let store = store::Store::open(&path, &default)?;
-    drop(store);
-    let db = rusqlite::Connection::open(&path)?;
-    db.execute("INSERT INTO tings(id,ctx,app,recipient,type,created,body,silent) VALUES('historic','accounts','cells',?,'cells.database.legacy',?,'{}',0)",params![ACCOUNT,chrono::Utc::now().to_rfc3339()])?;
-    drop(db);
+    assert!(run!(db, mapped.preferences(&p, &json!({})))?.is_empty());
+    let db = TestDatabase::new(&default).await;
+    sqlx::query("INSERT INTO tings(id,ctx,app,recipient,type,created,body,silent) VALUES('historic','accounts','cells',$1,'cells.database.legacy',$2,'{}',false)")
+        .bind(ACCOUNT)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(db.pool())
+        .await?;
     assert!(
-        store::Store::open(&path, &aliases()).is_err(),
+        open(&db, &aliases()).await.is_err(),
         "historical sender ownership must not be transferred even if its type row is absent"
     );
     Ok(())
@@ -310,11 +331,9 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         .route("/v1/apps/{app}/authors", get(fixture_authors));
     let (upstream, fixture_task) = spawn(fixture).await?;
     let accounts = upstream.clone();
-    let directory = Directory::new();
-    let path = directory.database();
+    let db = TestDatabase::new(&aliases()).await;
     let config = Config {
         type_prefix_aliases: aliases(),
-        database_path: path.clone(),
         encryption_key: "41".repeat(32),
         accounts_url: upstream.clone(),
         accounts_app_id: "ting".into(),
@@ -326,15 +345,9 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         repository_url: "https://example.com/repo".into(),
         docs_url: "https://example.com/docs".into(),
         rust_package: "silicon-ting-client".into(),
+        drain: Duration::ZERO,
     };
-    let app = Arc::new(App {
-        auth: auth::Auth::new(&config)?,
-        store: store::Store::open(&path, &config.type_prefix_aliases)?,
-        config,
-        hub: ws::Hub::default(),
-        changed: Notify::new(),
-        mutations: Mutex::new(()),
-    });
+    let app = App::new(config, (*db).clone()).await?;
     let (url, server) = spawn(router(app.clone())).await?;
     let client = reqwest::Client::new();
     let response = client
@@ -548,81 +561,71 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
     // Type rules use the canonical owner even when its notification label has an alias.
     // Silencing already queued work must defer it to a digest, not deliver it immediately.
     let p = principal();
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","type":"cells.databaseFailing"}),
-        true,
+    let store = &app.store;
+    let rule =
+        |mode: &str| json!({"app_id":"silicon-cells","type":"cells.databaseFailing","mode":mode});
+    run!(
+        db,
+        store.preference(
+            &p,
+            &json!({"app_id":"silicon-cells","type":"cells.databaseFailing"}),
+            true,
+        )
     )?;
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","mode":"allowed"}),
-        false,
+    run!(
+        db,
+        store.preference(
+            &p,
+            &json!({"app_id":"silicon-cells","mode":"allowed"}),
+            false,
+        )
     )?;
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","type":"cells.databaseFailing","mode":"silent"}),
-        false,
+    run!(db, store.preference(&p, &rule("silent"), false))?;
+    let muted = run!(
+        db,
+        store.create_hook(&p, "receiver-muted", "hook-muted", &json!({}))
     )?;
-    let muted = app
-        .store
-        .create_hook(&p, "receiver-muted", "hook-muted", &json!({}))?;
     assert_eq!(muted["pending"], 0);
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","type":"cells.databaseFailing","mode":"allowed"}),
-        false,
-    )?;
+    run!(db, store.preference(&p, &rule("allowed"), false))?;
     send(&client, &url, "hook-catchup").await?;
-    let hook = app
-        .store
-        .create_hook(&p, "receiver", "hook-enabled", &json!({}))?;
+    let hook = run!(
+        db,
+        store.create_hook(&p, "receiver", "hook-enabled", &json!({}))
+    )?;
     assert_eq!(hook["pending"], 1);
     let hid = hook["id"].as_str().unwrap();
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","type":"cells.databaseFailing","mode":"silent"}),
-        false,
-    )?;
-    assert!(app.store.offer("receiver", hid)?.is_none());
-    app.store.preference(
-        &p,
-        &json!({"app_id":"silicon-cells","type":"cells.databaseFailing","mode":"allowed"}),
-        false,
-    )?;
-    assert!(app.store.offer("receiver", hid)?.is_none());
+    run!(db, store.preference(&p, &rule("silent"), false))?;
+    assert!(run!(db, store.offer("receiver", hid))?.is_none());
+    run!(db, store.preference(&p, &rule("allowed"), false))?;
+    assert!(run!(db, store.offer("receiver", hid))?.is_none());
     send(&client, &url, "hook-future").await?;
     assert_eq!(
-        app.store.offer("receiver", hid)?.unwrap()["tings"]
+        run!(db, store.offer("receiver", hid))?.unwrap()["tings"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
-    let db = rusqlite::Connection::open(&path)?;
     assert_eq!(
-        db.query_row(
-            "SELECT owner_app FROM type_namespaces WHERE ctx='accounts' AND prefix='cells'",
-            [],
-            |r| r.get::<_, String>(0)
-        )?,
+        text(
+            &db,
+            "SELECT owner_app FROM type_namespaces WHERE ctx='accounts' AND prefix='cells'"
+        )
+        .await?,
         "silicon-cells"
     );
     assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM tings WHERE app='silicon-cells' AND type='cells.databaseFailing'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )?,
+        count(
+            &db,
+            "SELECT count(*) FROM tings WHERE app='silicon-cells' AND type='cells.databaseFailing'"
+        )
+        .await?,
         6
     );
     assert_eq!(
-        db.query_row("SELECT count(*) FROM grants WHERE app='cells'", [], |r| r
-            .get::<_, i64>(
-            0
-        ))?,
+        count(&db, "SELECT count(*) FROM grants WHERE app='cells'").await?,
         0
     );
-    drop(db);
     if let Some(binary) = binary {
         let home = Directory::new();
         assert_eq!(
@@ -736,7 +739,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
     let _ = server.await;
     let _ = fixture_task.await;
     println!(
-        "Verified real HTTP Accounts proof identity, alias type registration/update, canonical subscriptions/sent history, app/type preferences and cross-app denial on durable SQLite."
+        "Verified real HTTP Accounts proof identity, alias type registration/update, canonical subscriptions/sent history, app/type preferences and cross-app denial on Postgres."
     );
     Ok(())
 }

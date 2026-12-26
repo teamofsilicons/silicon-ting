@@ -1,12 +1,13 @@
 use super::*;
-use std::{path::PathBuf, time::Duration};
+use crate::testing::TestDatabase;
+use std::sync::atomic::AtomicUsize;
 use ting_client::{
     Client,
     websocket::{Event, WebSocket},
 };
 
-const ALICE: &str = "00000000-0000-4000-8000-000000000001";
-const BOB: &str = "00000000-0000-4000-8000-000000000002";
+pub const ALICE: &str = "00000000-0000-4000-8000-000000000001";
+pub const BOB: &str = "00000000-0000-4000-8000-000000000002";
 
 fn account(id: &str) -> Value {
     if id == BOB || id == "c:bob" {
@@ -16,29 +17,53 @@ fn account(id: &str) -> Value {
     }
 }
 
-struct Server {
-    app: Shared,
-    client: Client,
-    tasks: Vec<tokio::task::JoinHandle<()>>,
-    directory: PathBuf,
+/// One running copy.
+pub struct Node {
+    pub app: Shared,
+    pub client: Client,
+    /// Stops all timers of this copy when it is dropped.
+    pub timers: tokio::task::JoinSet<()>,
+    server: tokio::task::JoinHandle<()>,
 }
-
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+/// A copy, with an Accounts and a database that further copies can share.
+pub struct Server {
+    node: Node,
+    accounts: tokio::task::JoinHandle<()>,
+    /// How often Accounts was asked to exchange a login token.
+    pub logins: Arc<AtomicUsize>,
+    pub database: TestDatabase,
+}
+impl std::ops::Deref for Server {
+    type Target = Node;
+    fn deref(&self) -> &Node {
+        &self.node
+    }
+}
+impl std::ops::DerefMut for Server {
+    fn deref_mut(&mut self) -> &mut Node {
+        &mut self.node
+    }
+}
 impl Drop for Server {
     fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
-        }
-        let _ = std::fs::remove_dir_all(&self.directory);
+        self.accounts.abort();
     }
 }
 
 impl Server {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         Self::start_with(|_| {}).await
     }
     async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let accounts = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let accounts_url = format!("http://{}", accounts.local_addr().unwrap());
+        let logins = Arc::new(AtomicUsize::new(0));
+        let counted = logins.clone();
         let accounts_router = Router::new().route("/.well-known/openid-configuration", get(|| async {
             Json(json!({"issuer": "https://accounts.company.test",
                 "authorization_endpoint": "https://accounts.company.test/authorize?tenant=one"}))
@@ -57,9 +82,12 @@ impl Server {
                 }))
             }),
         )
-        .route("/v1/oauth/token", axum::routing::post(|| async {
-            Json(json!({"account": account(ALICE), "refresh_token": "sar_test",
-                "refresh_token_expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()}))
+        .route("/v1/oauth/token", axum::routing::post(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            async {
+                Json(json!({"account": account(ALICE), "refresh_token": "sar_test",
+                    "refresh_token_expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()}))
+            }
         }))
         .route("/v1/oauth/introspect", axum::routing::post(|| async {
             Json(json!({"active": true, "sub": ALICE, "aud": "ting", "kind": "carbon",
@@ -71,11 +99,8 @@ impl Server {
             tokio::spawn(async move { axum::serve(accounts, accounts_router).await.unwrap() });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        let directory = std::env::temp_dir().join(format!("ting-tests-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
         let mut config = Config {
             type_prefix_aliases: namespaces::Prefixes::default(),
-            database_path: directory.join("ting.sqlite").to_str().unwrap().into(),
             encryption_key: "00".repeat(32),
             accounts_url,
             accounts_app_id: "ting".into(),
@@ -87,35 +112,51 @@ impl Server {
             repository_url: "https://example.com/ting".into(),
             docs_url: "https://example.com/docs".into(),
             rust_package: "silicon-ting-client".into(),
+            drain: Duration::ZERO,
         };
         change(&mut config);
-        let app = Arc::new(App {
-            auth: auth::Auth::new(&config).unwrap(),
-            store: store::Store::open(&config.database_path, &config.type_prefix_aliases).unwrap(),
-            config,
-            hub: ws::Hub::default(),
-            changed: Notify::new(),
-            mutations: Mutex::new(()),
-        });
-        app.store.register_type(&auth::Principal {
+        let database = TestDatabase::new(&config.type_prefix_aliases).await;
+        let app = App::new(config, (*database).clone()).await.unwrap();
+        run!(app.db, app.store.register_type(&auth::Principal {
             context: "accounts".into(), id: uuid::Uuid::new_v4().to_string(),
             kind: "silicon".into(), session: "test-author".into(),
         }, "demo", &json!({
             "type": "demo.finished", "description": "A task finished",
             "schema": {"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"], "additionalProperties": false}
-        }), None).unwrap();
-        let service = router(app.clone());
-        let server_task =
-            tokio::spawn(async move { axum::serve(listener, service).await.unwrap() });
+        }), None)).unwrap();
         Self {
+            node: Node::start(app, listener),
+            accounts: accounts_task,
+            logins,
+            database,
+        }
+    }
+    /// Another copy with a pool of its own.
+    pub async fn another_copy(&self) -> Node {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let db = db::Db::new(&self.database.url, 5).unwrap();
+        let app = App::new(self.app.config.clone(), db).await.unwrap();
+        Node::start(app, listener)
+    }
+}
+impl Node {
+    fn start(app: Shared, listener: tokio::net::TcpListener) -> Self {
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let service = router(app.clone());
+        Self {
+            timers: copies::start(&app),
             app,
             client: Client::new(&origin).unwrap(),
-            tasks: vec![accounts_task, server_task],
-            directory,
+            server: tokio::spawn(async move { axum::serve(listener, service).await.unwrap() }),
         }
     }
 
-    async fn send(&self, session_id: &str, key: &str, data: Value) -> ting_client::Result<Value> {
+    pub async fn send(
+        &self,
+        session_id: &str,
+        key: &str,
+        data: Value,
+    ) -> ting_client::Result<Value> {
         self.client
             .json(
                 "POST",
@@ -128,7 +169,7 @@ impl Server {
             .await
     }
 
-    async fn login(&self) -> String {
+    pub async fn login(&self) -> String {
         let result = self
             .client
             .request(
@@ -252,7 +293,12 @@ async fn public_schemas_are_enforced_before_acceptance() {
         "type": "someoneelse.finished", "session_id": socket.session_id(), "key": "wrong-app", "data": {}
     })), Some("sap_test_only")).await;
     assert!(rejected.is_err());
-    assert!(server.app.store.types_for_app("demo").unwrap().len() == 1);
+    assert!(
+        run!(server.app.db, server.app.store.types_for_app("demo"))
+            .unwrap()
+            .len()
+            == 1
+    );
 }
 
 #[tokio::test]
@@ -506,13 +552,13 @@ async fn sign_ins_stay_with_the_accounts_that_issued_them() {
     assert!(server.app.auth.authenticate(&token, &headers).await.is_ok());
 
     // The same storage, now pointed at another Accounts that would accept any token.
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config = server.app.config.clone();
     config.accounts_url = format!("http://{}", other.local_addr().unwrap());
     let answers = Router::new().fallback(move || {
-        seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        seen.fetch_add(1, Ordering::SeqCst);
         async {
             Json(
                 json!({"active": true, "sub": ALICE, "aud": "ting", "kind": "carbon",
@@ -521,14 +567,15 @@ async fn sign_ins_stay_with_the_accounts_that_issued_them() {
         }
     });
     let task = tokio::spawn(async move { axum::serve(other, answers).await.unwrap() });
-    let moved = auth::Auth::new(&config).unwrap();
+    let moved = auth::Auth::new(&config, server.app.db.clone()).unwrap();
     let refused = moved.authenticate(&token, &headers).await.err().unwrap();
     assert_eq!(refused.body["error"]["code"], "session_expired");
     // Signing out there still works, and its Accounts is told once it is configured again.
     let id = auth::Auth::session_id(&token).unwrap();
-    moved.logout_by_id(&id).await.unwrap();
+    moved.sign_out(&id).await.unwrap();
+    moved.revoke(&id).await.unwrap();
     moved.retry_revocations().await;
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     task.abort();
     assert!(
         server
@@ -538,35 +585,6 @@ async fn sign_ins_stay_with_the_accounts_that_issued_them() {
             .await
             .is_err()
     );
-}
-
-#[tokio::test]
-async fn sign_ins_saved_before_addresses_could_change_belong_to_the_default_accounts() {
-    let directory = std::env::temp_dir().join(format!("ting-tests-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("ting.sqlite");
-    let old = rusqlite::Connection::open(directory.join("ting.sqlite.auth")).unwrap();
-    old.execute_batch("CREATE TABLE account_sessions(id TEXT PRIMARY KEY,payload BLOB NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,revoke_pending INTEGER NOT NULL DEFAULT 0);
-        INSERT INTO account_sessions(id,payload) VALUES('one',x'00');").unwrap();
-    let server = Server::start().await;
-    let mut config = server.app.config.clone();
-    config.database_path = path.to_str().unwrap().into();
-    for _ in 0..2 {
-        auth::Auth::new(&config).unwrap();
-    }
-    let accounts: String = old
-        .query_row("SELECT accounts FROM account_sessions", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(accounts, ACCOUNTS_BACKEND.default);
-    // The previous release names its columns, so it can still write here after a rollback.
-    old.execute(
-        "INSERT INTO account_sessions(id,payload) VALUES('two',x'00')",
-        [],
-    )
-    .unwrap();
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
