@@ -36,6 +36,7 @@ ROUTES = {
     "GET /v1/subscriptions/{id}/required-delivery": {},
     "PUT /v1/subscriptions/{id}/required-delivery": {},
     "POST /v1/tings": {},
+    "POST /v1/tings/batch": {},
     "POST /v1/sent/query": {},
     "POST /v1/sent/read": {},
     "GET /v1/inbox": {},
@@ -277,7 +278,7 @@ def sending():
     first = case(route, NORMAL, send("c:ada", text, metadata={"m": 1}, **{"from": "c:ben"}), 202)
     check(first["status"] == "accepted" and first["silent"] is False, "accepted", first)
     k = key()
-    a, b = want(send("c:ada", {"n": 1}, k=k), 202), want(send(uid("c:ada"), {"n": 1}, k=k, copy=2), 202)
+    a, b = want(send("c:ada", {"n": 1}, k=k), 202), want(send(uid("c:ada"), {"n": 1}, k=k, copy=2), 200)
     check(a.body == b.body, "the same key gives the same answer, for the handle and the number", f"{a}\n{b}")
     want(send("c:ada", {"n": 2}, k=k), 409, "idempotency_conflict")
     want(send("c:ada", {}, delivery="required"), 202)
@@ -348,6 +349,56 @@ def sending():
     case(route, OTHER, go("POST", "/v1/sent/read", {**body, "app_id": "hook"}, app_token("hook", "tings.read.update")), 404, "not_found")
     case(route, WRONG, go("POST", "/v1/sent/read", {**body, "read": None}, update), 400, "invalid_input")
     ok("sending with every refusal, inbox, reading, and the app's own history")
+
+
+def many_at_once():
+    print("Many tings in one call", flush=True)
+    route, path, token = "POST /v1/tings/batch", "/v1/tings/batch", app_token("dm", "tings.send")
+
+    def one(to, n, **more):
+        return {"type": "dm.messageReceived", "for": to, "key": key(), "data": {"n": n}, **more}
+
+    line = Live(2)
+    line.ask("register", session_token=ada)
+    tings = [one("c:ada", n) for n in range(100)]
+    answer = case(route, NORMAL, go("POST", path, {"tings": tings}, token), 200)
+    results = answer["results"]
+    check([r["status"] for r in results] == [202] * 100 and [r["ting"]["key"] for r in results] == [t["key"] for t in tings], "one result for each, in the same order", answer)
+    times = [r["ting"]["created_at"] for r in results]
+    check(times == sorted(set(times)), "each is later than the one before", times)
+    until("a connection on another copy gets all of them", lambda: len(line.tings()) >= 100)
+    got = [t["data"]["n"] for t in line.tings()]
+    check(got == list(range(100)), "once and in order", got)
+    line.close()
+    again = want(go("POST", path, {"tings": tings}, token), 200)["results"]
+    check([r["ting"] for r in again] == [r["ting"] for r in results] and {r["status"] for r in again} == {200}, "the same request again gives the same answers", again)
+    check(want(send("c:ada", {"n": 7}, k=tings[7]["key"]), 200).body == results[7]["ting"], "also as a single send")
+
+    k = key()
+    mixed = [one("c:ada", 1), one("c:ben", 2), one("c:ada", 3, type="dm.unknown"), one("c:ada", "text", type="dm.counted"), one("c:nobody", 5), one("c:ada", 6, key=k),
+             one("c:ada", 6, key=k), one("c:ada", 7, key=k), one("c:ada", 8, session_id="recv_unknown"), one("c:ada", 9, type="hook.x"), {"type": "dm.messageReceived"}, one("c:gone", 11),
+             one("c:ada", 12, color="red"), one(None, 13), one("c:ada", 14, key=tings[0]["key"]), one(uid("c:ada"), 15, **{"from": "c:ben"})]
+    results = want(go("POST", path, {"tings": mixed}, token), 200)["results"]
+    found = [(r["status"], r.get("error", {}).get("code")) for r in results]
+    check(found == [(202, None), (403, "recipient_not_registered"), (404, "not_found"), (400, "invalid_input"), (404, "not_found"), (202, None), (200, None), (409, "idempotency_conflict"),
+                    (409, "session_gone"), (403, "permission_denied"), (400, "invalid_input"), (403, "permission_denied"), (400, "invalid_input"), (400, "invalid_input"), (409, "idempotency_conflict"),
+                    (202, None)], "each gets the answer of a single send", found)
+    check(results[5]["ting"] == results[6]["ting"], "the same key twice is one ting", results[5:7])
+    newest = want(go("GET", "/v1/inbox?limit=4", token=ada), 200)["items"]
+    check([t["data"]["n"] for t in newest] == [15, 6, 1, 99] and newest[0]["from"] == uid("c:ben"), "only the accepted ones are stored", newest)
+
+    body = {"tings": [one("c:ada", 1)]}
+    case(route, NOBODY, go("POST", path, body), 403, "permission_denied")
+    want(go("POST", path, body, app_token("dm", "tings.read")), 403, "permission_denied")
+    other = case(route, OTHER, go("POST", path, body, app_token("hook", "tings.send")), 200)
+    check(other["results"][0]["error"]["code"] == "permission_denied", "an app sends only its own types", other)
+    case(route, WRONG, go("POST", path, {"tings": []}, token), 400, "invalid_input")
+    for wrong in ({"tings": [one("c:ada", n) for n in range(101)]}, {"tings": {}}, {**body, "app_id": "dm"}, {}):
+        want(go("POST", path, wrong, token), 400, "invalid_input")
+    large = want(go("POST", path, {"tings": [one("c:ada", 1, data={"big": "x" * 270_000}), one("c:ada", 2)]}, token), 200)["results"]
+    check([r["status"] for r in large] == [413, 202], "each has the size limit of a single send", large)
+    want(go("POST", path, {"tings": [one("c:ada", 1, data={"big": "x" * 250_000}) for _ in range(5)]}, token), 413, "payload_too_large")
+    ok("100 tings in one call: in order, once, each with its own answer")
 
 
 def settings():
@@ -559,6 +610,8 @@ if __name__ == "__main__":
         types()
         subscription = subscriptions()
         sending()
+        if "old" not in sys.argv:
+            many_at_once()
         settings()
         connections(subscription)
         aliases()

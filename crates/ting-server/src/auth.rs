@@ -732,7 +732,7 @@ impl Auth {
             )
             .await?;
         let scope = match path {
-            "/v1/tings" => "tings.send",
+            "/v1/tings" | "/v1/tings/batch" => "tings.send",
             "/v1/subscriptions" => "subscriptions.register",
             "/v1/subscriptions/query" => "subscriptions.read",
             "/v1/subscriptions/revoke" => "subscriptions.revoke",

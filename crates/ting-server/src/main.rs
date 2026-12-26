@@ -30,6 +30,7 @@ use error::{Error, Result};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{
+    collections::{BTreeSet, HashMap},
     env,
     sync::{
         Arc,
@@ -59,6 +60,8 @@ pub struct Config {
     /// How long a stopping copy keeps serving, until the load balancer sends nobody any more.
     pub drain: Duration,
 }
+/// The most bytes that one ting to send can have.
+const SEND_LIMIT: usize = 256 * 1024;
 /// The longest that stopping takes, with `drain`.
 const STOP_WITHIN: Duration = Duration::from_secs(24);
 /// The addresses this server uses; see `ting_client::endpoints` for how each one is chosen.
@@ -539,7 +542,7 @@ async fn http(
         v::parse(
             &bytes,
             if path == "tings" {
-                256 * 1024
+                SEND_LIMIT
             } else {
                 1024 * 1024
             },
@@ -609,6 +612,7 @@ async fn http(
     if method == Method::POST
         && [
             "tings",
+            "tings/batch",
             "subscriptions",
             "subscriptions/query",
             "subscriptions/revoke",
@@ -897,6 +901,9 @@ pub async fn app_call(
     bytes: &[u8],
     b: &Value,
 ) -> Result<(u16, Value)> {
+    if path == "/v1/tings/batch" {
+        return send_many(app, headers, path, bytes, b).await;
+    }
     v::filters(b)?;
     let mut body = b.clone();
     if let Some(recipient) = b.get("for").and_then(Value::as_str) {
@@ -919,6 +926,83 @@ pub async fn app_call(
         from_app(app, &mut tx, &p, path, b).await
     })
 }
+/// Sends 1 to 100 tings of one app. Each gets the answer that a single send would have got.
+async fn send_many(
+    app: &Shared,
+    headers: &HeaderMap,
+    path: &str,
+    bytes: &[u8],
+    b: &Value,
+) -> Result<(u16, Value)> {
+    v::fields(b, &["tings"], &["tings"])?;
+    let tings = b["tings"]
+        .as_array()
+        .filter(|tings| (1..=100).contains(&tings.len()))
+        .ok_or_else(|| Error::invalid("tings must be an array of 1 to 100 sends."))?;
+    let p = app.auth.app_authority(headers, path, bytes, b).await?;
+    let mut tings: Vec<Result<Value>> = tings
+        .iter()
+        .map(|ting| {
+            v::size(ting.to_string().len(), SEND_LIMIT)?;
+            v::filters(ting)?;
+            Ok(ting.clone())
+        })
+        .collect();
+    // Everybody they name is looked up once, a few at a time.
+    let mut names: BTreeSet<String> = tings
+        .iter()
+        .flatten()
+        .flat_map(|ting| [ting["for"].as_str(), ting["from"].as_str()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    let mut accounts = HashMap::new();
+    let mut lookups = tokio::task::JoinSet::new();
+    loop {
+        while lookups.len() < 8
+            && let Some(name) = names.pop_first()
+        {
+            let app = app.clone();
+            lookups.spawn(async move {
+                let account = app.auth.resolve_account(&name).await;
+                (name, account)
+            });
+        }
+        let Some(lookup) = lookups.join_next().await else {
+            break;
+        };
+        let (name, account) =
+            lookup.map_err(|_| Error::unavailable("An account could not be looked up."))?;
+        accounts.insert(name, account);
+    }
+    for ting in &mut tings {
+        for field in ["for", "from"] {
+            let account = match ting {
+                Ok(ting) => ting[field].as_str().map(|name| accounts[name].clone()),
+                Err(_) => None,
+            };
+            match (account, &mut *ting) {
+                (Some(Ok(account)), Ok(ting)) => ting[field] = account.into(),
+                (Some(Err(error)), _) => *ting = Err(error),
+                _ => {}
+            }
+        }
+    }
+    let good: Vec<Value> = tings.iter().flatten().cloned().collect();
+    let mut answers = transaction!(app.db, |tx| {
+        app.auth.check_app(&p)?;
+        app.store.send_many(&mut tx, &p, &good).await
+    })?
+    .into_iter();
+    let results: Vec<Value> = tings
+        .into_iter()
+        .map(|ting| match ting.and_then(|_| answers.next().unwrap()) {
+            Ok((status, ting)) => json!({"status":status,"ting":ting}),
+            Err(error) => json!({"status":error.status,"error":error.body["error"]}),
+        })
+        .collect();
+    Ok((200, json!({"results":results})))
+}
 /// Answers a request of an app that proved who it is, inside one transaction.
 async fn from_app(
     app: &App,
@@ -929,17 +1013,7 @@ async fn from_app(
 ) -> Result<(u16, Value)> {
     let (store, ctx) = (&app.store, p.context.as_str());
     match path {
-        "/v1/tings" => {
-            let result = store.send(tx, p, b).await?;
-            if result.0 == 202
-                && result.1["status"] == "accepted"
-                && !result.1["silent"].as_bool().unwrap_or(true)
-                && let Some(recipient) = result.1["for"].as_str()
-            {
-                db::inbox_changed(tx, ctx, recipient).await?;
-            }
-            Ok(result)
-        }
+        "/v1/tings" => store.send(tx, p, b).await,
         "/v1/subscriptions/query" => {
             v::fields(b, &["app_id", "for", "limit", "cursor"], &["app_id"])?;
             proof_app(p, b)?;

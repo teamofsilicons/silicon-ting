@@ -358,6 +358,8 @@ impl Client {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProofOperation {
     Send,
+    /// Up to 100 sends in one request. Each gets its own result.
+    SendMany,
     Register,
     Subscriptions,
     Revoke,
@@ -369,6 +371,7 @@ impl ProofOperation {
     pub fn path(self) -> &'static str {
         match self {
             Self::Send => "/v1/tings",
+            Self::SendMany => "/v1/tings/batch",
             Self::Register => "/v1/subscriptions",
             Self::Subscriptions => "/v1/subscriptions/query",
             Self::Revoke => "/v1/subscriptions/revoke",
@@ -394,10 +397,29 @@ impl Prepared {
             return Err(Error::input("Request exceeds its byte limit."));
         }
         let v = strict_json(&bytes)?;
+        if operation == ProofOperation::SendMany {
+            let tings = v
+                .as_object()
+                .filter(|body| body.len() == 1)
+                .and_then(|body| body["tings"].as_array())
+                .filter(|tings| (1..=100).contains(&tings.len()))
+                .ok_or_else(|| {
+                    Error::input("The request must be {\"tings\":[…]} with 1 to 100 sends.")
+                })?;
+            for ting in tings {
+                Self::new(ProofOperation::Send, ting.to_string().into_bytes())?;
+            }
+            return Ok(Self {
+                body: bytes,
+                value: v,
+                operation,
+            });
+        }
         let obj = v
             .as_object()
             .ok_or_else(|| Error::input("Request must be a JSON object."))?;
         let (required, optional): (&[&str], &[&str]) = match operation {
+            ProofOperation::SendMany => unreachable!("checked above"),
             ProofOperation::Send => (
                 &["type", "key", "data"],
                 &["for", "session_id", "from", "metadata", "delivery"],

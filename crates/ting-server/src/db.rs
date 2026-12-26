@@ -5,7 +5,11 @@ use sqlx::{
     PgConnection, PgPool, Postgres, Transaction,
     postgres::{PgConnectOptions, PgListener, PgPoolOptions},
 };
-use std::{str::FromStr, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    str::FromStr,
+    time::Duration,
+};
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
 
@@ -226,18 +230,65 @@ pub async fn lock_recipients<S: AsRef<str>>(
         Err(Error::again())
     }
 }
-/// Locks the recipient and returns the time of its next ting, always later than the one before it.
-pub async fn next_created(tx: &mut PgConnection, ctx: &str, recipient: &str) -> Result<String> {
-    Ok(sqlx::query_scalar(concat!(
-        "INSERT INTO recipients(ctx,recipient,last_created) VALUES($1,$2,clock_timestamp())
-         ON CONFLICT(ctx,recipient) DO UPDATE SET last_created=greatest(clock_timestamp(),recipients.last_created+interval '1 microsecond')
-         RETURNING ",
-        stamp!("last_created")
-    ))
-    .bind(ctx)
-    .bind(recipient)
-    .fetch_one(tx)
-    .await?)
+/// `lock_key` for several keys of the same kind, always in the same order.
+pub async fn lock_keys(tx: &mut PgConnection, kind: &[&str], keys: &[&str]) -> Result<()> {
+    let kind = kind.join("\n");
+    let keys: Vec<String> = keys.iter().map(|key| format!("{kind}\n{key}")).collect();
+    sqlx::query("SELECT pg_advisory_xact_lock(h) FROM (SELECT DISTINCT hashtextextended(k,0) AS h FROM unnest($1::text[]) k ORDER BY h OFFSET 0) sorted")
+        .bind(keys)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+/// Locks these recipients and returns the times of their next tings, as many as asked for each,
+/// always later than the ones before. A recipient that the app may not notify gets none.
+pub async fn next_times(
+    tx: &mut PgConnection,
+    ctx: &str,
+    app: &str,
+    wanted: &BTreeMap<String, i64>,
+) -> Result<HashMap<String, VecDeque<String>>> {
+    let mut times = HashMap::new();
+    for attempt in 0..2 {
+        let (recipients, counts): (Vec<&str>, Vec<i64>) = wanted
+            .iter()
+            .filter(|(recipient, _)| !times.contains_key(*recipient))
+            .map(|(recipient, count)| (recipient.as_str(), *count))
+            .unzip();
+        if recipients.is_empty() {
+            break;
+        }
+        if attempt == 1 {
+            // Every subscription makes this row. Only data from before may still miss it.
+            let added = sqlx::query("INSERT INTO recipients(ctx,recipient) SELECT DISTINCT g.ctx,g.recipient FROM grants g WHERE g.ctx=$1 AND g.app=$2 AND g.recipient=ANY($3) AND g.active ORDER BY 2 ON CONFLICT DO NOTHING")
+                .bind(ctx)
+                .bind(app)
+                .bind(&recipients)
+                .execute(&mut *tx)
+                .await?;
+            if added.rows_affected() == 0 {
+                break;
+            }
+        }
+        let rows: Vec<(String, Vec<String>)> = sqlx::query_as(concat!(
+            "WITH locked AS MATERIALIZED (SELECT recipient FROM recipients WHERE ctx=$1 AND recipient=ANY($2) ORDER BY recipient FOR UPDATE)
+             UPDATE recipients r SET last_created=greatest(clock_timestamp(),r.last_created+interval '1 microsecond')+(u.n-1)*interval '1 microsecond'
+             FROM locked JOIN unnest($2::text[],$3::bigint[]) u(recipient,n) ON u.recipient=locked.recipient
+             WHERE r.ctx=$1 AND r.recipient=locked.recipient
+             RETURNING r.recipient,ARRAY(SELECT ",
+            stamp!("(r.last_created-(u.n-i)*interval '1 microsecond')"),
+            " FROM generate_series(1,u.n) i ORDER BY i)"
+        ))
+        .bind(ctx)
+        .bind(&recipients)
+        .bind(counts)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (recipient, stamps) in rows {
+            times.insert(recipient, VecDeque::from(stamps));
+        }
+    }
+    Ok(times)
 }
 
 // Wake-ups go out when the transaction is stored. They carry IDs only and may get lost; each copy

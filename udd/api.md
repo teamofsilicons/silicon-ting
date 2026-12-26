@@ -40,6 +40,7 @@ App calls use a scoped Accounts app token targeted at Ting. Registration also re
 | Route | Method | Required scope |
 | --- | --- | --- |
 | `/v1/tings` | POST | `tings.send` |
+| `/v1/tings/batch` | POST | `tings.send` |
 | `/v1/subscriptions` | POST | `subscriptions.register`, with recipient delegation |
 | `/v1/subscriptions/query` | POST | `subscriptions.read` |
 | `/v1/subscriptions/revoke` | POST | `subscriptions.revoke` |
@@ -77,6 +78,8 @@ A type is exactly `<app-id>.<tingid>`. The app prefix defaults to its Silicon Ap
 
 A registered type and either an active account subscription or an anonymous session registration for the app are required. `data` must validate against the type’s current JSON Schema. Preferences determine whether a notification is allowed, silent, or blocked. `"delivery":"required"` is available only after the recipient explicitly opts that subscription in to required delivery.
 
+To send more than one ting at a time, see [Send many at once](#send-many-at-once).
+
 Persist the notification, initial delivery state and idempotency response together. Within the 14-day key window, retrying the same request preserves its original response, ID and `created_at`; changed content under the same key returns `idempotency_conflict`. Keep original bytes and use a currently valid token after a timeout. A lost response may follow acceptance, so the client never retries with a new key automatically.
 
 Notifications include `id`, immutable UTC `created_at`, `type`, `for`, `from`, `session_id`, `key`, `data`, `metadata`, `silent` and `read`. `from` and `session_id` are optional. Internal account ownership uses UUIDs and survives canonical ID changes.
@@ -84,6 +87,32 @@ Notifications include `id`, immutable UTC `created_at`, `type`, `for`, `from`, `
 Use `for` to notify all active sessions for an account. Add `session_id` to restrict delivery to that account’s specified active session; a mismatched or lost session is rejected. With `session_id`, `for` may be omitted: a session with one attached identity resolves to that user, a session with no identity resolves anonymously, and a session with multiple identities requires `for`. Anonymous receivers explicitly register the apps they accept on their own socket; an app proof still identifies every sending application.
 
 An app may supply `from` as a Carbon/Silicon handle or account UUID for notifications from one user to another. Ting resolves it to the immutable UUID. This is attribution asserted by the verified sending app, not separate proof that the user initiated the send. Omit `from` or set it to null for app-originated notifications. Recipient rules can block either the attributed sender or the sending app.
+
+### Send many at once
+
+```http
+POST /v1/tings/batch
+Authorization: Bearer <app-token>
+Content-Type: application/json
+
+{"tings":[
+  {"type":"dm.messageReceived","for":"si:assistant","key":"message-456-assistant","data":{"message_id":"dm_456"}},
+  {"type":"dm.messageReceived","for":"c:alice","key":"message-456-alice","data":{"message_id":"dm_456"}}
+]}
+```
+
+Use this whenever one event goes to several recipients, or several events happen together. One request with 100 tings needs one token check and a few database queries instead of 100 of each. Each entry has the same fields and rules as a single send, with its own key. A request has 1 to 100 entries and at most 1 MiB in all; each entry is at most 256 KiB.
+
+The answer is 200 with one result per ting, in the same order. `status` is what the single send would have answered, with `ting` when it was accepted (202), or accepted before with the same key (200), and `error` otherwise:
+
+```json
+{"results":[
+  {"status":202,"ting":{"id":"msg_1","created_at":"2026-12-26T09:00:00.000001Z","status":"accepted","key":"message-456-assistant","mode":"allowed","silent":false,"for":"0190c0de-0000-7000-8000-000000000001","session_id":null}},
+  {"status":403,"error":{"code":"recipient_not_registered","message":"The app does not have permission to notify this recipient.","hint":"The recipient must subscribe; anonymous sessions register app_ids over WebSocket.","retryable":false}}
+]}
+```
+
+A refused ting does not affect the others. Tings for the same recipient arrive in the order of the request. If the whole request fails or its answer gets lost, send the same request again: keys that were accepted return their first answer. Afterwards repeat only the entries whose error is `retryable`, with the same keys.
 
 ## Catalog and types
 

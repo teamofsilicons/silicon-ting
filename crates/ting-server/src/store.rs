@@ -9,7 +9,7 @@ use crate::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 /// The one namespace of accounts. Old records could have others.
@@ -257,6 +257,143 @@ impl Written {
             events,
             ..Self::default()
         }
+    }
+}
+
+/// A ting to send, after all checks that need no database.
+struct Draft<'a> {
+    body: &'a Value,
+    typ: &'a str,
+    key: &'a str,
+    to: Option<&'a str>,
+    target: Option<&'a str>,
+    sender: Option<&'a str>,
+    required: bool,
+    metadata: Value,
+    fingerprint: String,
+}
+/// What `send_many` accepted, column by column, so that each table needs only one query.
+#[derive(Default)]
+struct Accepted {
+    ids: Vec<String>,
+    recipients: Vec<String>,
+    types: Vec<String>,
+    created: Vec<String>,
+    bodies: Vec<String>,
+    silent: Vec<bool>,
+    targets: Vec<Option<String>>,
+    /// Tings for a connection itself: receiver and ting.
+    direct: Vec<(String, String)>,
+    keys: Vec<String>,
+    fingerprints: Vec<String>,
+    responses: Vec<String>,
+}
+impl Accepted {
+    fn add(
+        &mut self,
+        draft: &Draft,
+        recipient: String,
+        receivers: Vec<&String>,
+        created: String,
+        mode: &str,
+    ) -> (u16, Value) {
+        let mid = id("msg");
+        let silent = mode == "silent";
+        let to = Some(&recipient).filter(|recipient| !recipient.starts_with("session:"));
+        let status = if mode == "blocked" {
+            "blocked"
+        } else {
+            "accepted"
+        };
+        let mut response = json!({"id":mid,"created_at":created,"status":status,"key":draft.key,"mode":mode,"silent":silent,"for":to,"session_id":draft.target});
+        let mut full = json!({"id":mid,"created_at":created,"type":draft.typ,"data":draft.body["data"],"metadata":draft.metadata,"for":to,"from":draft.sender,"session_id":draft.target,"key":draft.key,"silent":silent,"read":false});
+        if draft.required {
+            response["delivery"] = "required".into();
+            full["delivery"] = "required".into();
+        }
+        self.keys.push(draft.key.to_owned());
+        self.fingerprints.push(draft.fingerprint.clone());
+        self.responses.push(response.to_string());
+        if mode != "blocked" {
+            if !silent {
+                let direct = receivers.into_iter().map(|r| (r.clone(), mid.clone()));
+                self.direct.extend(direct);
+            }
+            self.ids.push(mid);
+            self.recipients.push(recipient);
+            self.types.push(draft.typ.to_owned());
+            self.created.push(created);
+            self.bodies.push(full.to_string());
+            self.silent.push(silent);
+            self.targets.push(draft.target.map(str::to_owned));
+        }
+        (202, response)
+    }
+    async fn store(self, tx: &mut PgConnection, ctx: &str, app: &str) -> Result<()> {
+        if self.keys.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(concat!("INSERT INTO keys(ctx,owner,kind,key,fingerprint,response,expires) SELECT $1,$2,'send',k,f,r,", epoch!(), "+$3 FROM unnest($4::text[],$5::text[],$6::text[]) u(k,f,r) ON CONFLICT(ctx,owner,kind,key) DO UPDATE SET fingerprint=excluded.fingerprint,response=excluded.response,expires=excluded.expires"))
+            .bind(ctx)
+            .bind(app)
+            .bind(FORTNIGHT)
+            .bind(&self.keys)
+            .bind(&self.fingerprints)
+            .bind(&self.responses)
+            .execute(&mut *tx)
+            .await?;
+        if self.ids.is_empty() {
+            return Ok(());
+        }
+        sqlx::query("INSERT INTO tings(id,ctx,app,recipient,type,created,body,silent,session_id) SELECT i,$1,$2,r,t,c,b,s,o FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::boolean[],$9::text[]) u(i,r,t,c,b,s,o)")
+            .bind(ctx)
+            .bind(app)
+            .bind(&self.ids)
+            .bind(&self.recipients)
+            .bind(&self.types)
+            .bind(&self.created)
+            .bind(&self.bodies)
+            .bind(&self.silent)
+            .bind(&self.targets)
+            .execute(&mut *tx)
+            .await?;
+        if self.silent.contains(&true) {
+            sqlx::query("INSERT INTO silent_state(message) SELECT i FROM unnest($1::text[],$2::boolean[]) u(i,s) WHERE s")
+                .bind(&self.ids)
+                .bind(&self.silent)
+                .execute(&mut *tx)
+                .await?;
+            let quiet = self.recipients.iter().zip(&self.silent);
+            let quiet: BTreeSet<_> = quiet.filter(|(_, silent)| **silent).collect();
+            for (recipient, _) in quiet {
+                Store::ensure_schedule(tx, ctx, recipient).await?;
+            }
+        }
+        if self.silent.contains(&false) {
+            sqlx::query("INSERT INTO deliveries(hook,message) SELECT h.id,u.i FROM unnest($1::text[],$2::text[],$3::boolean[],$4::text[]) u(i,r,s,o) JOIN hooks h ON h.ctx=$5 AND h.recipient=u.r WHERE NOT u.s AND (u.o IS NULL OR h.receiver=u.o)")
+                .bind(&self.ids)
+                .bind(&self.recipients)
+                .bind(&self.silent)
+                .bind(&self.targets)
+                .bind(ctx)
+                .execute(&mut *tx)
+                .await?;
+            let (receivers, tings): (Vec<String>, Vec<String>) = self.direct.into_iter().unzip();
+            sqlx::query("INSERT INTO session_deliveries(receiver,message) SELECT r,m FROM unnest($1::text[],$2::text[]) u(r,m)")
+                .bind(receivers)
+                .bind(tings)
+                .execute(&mut *tx)
+                .await?;
+            // The connections that get one of them, and everybody who watches one of the inboxes.
+            sqlx::query("SELECT pg_notify('ting_wake',w) FROM (
+                SELECT 'r:'||receiver AS w FROM session_deliveries WHERE message=ANY($1)
+                UNION SELECT 'r:'||h.receiver FROM deliveries d JOIN hooks h ON h.id=d.hook WHERE d.message=ANY($1) AND h.receiver IS NOT NULL
+                UNION SELECT 'i:'||t.recipient FROM tings t JOIN receiver_accounts a ON a.ctx=t.ctx AND a.recipient=t.recipient WHERE t.id=ANY($1) AND NOT t.silent) wake")
+                .bind(&self.ids)
+                .execute(tx)
+                .await?;
+        }
+        Ok(())
     }
 }
 
@@ -698,53 +835,216 @@ impl Store {
             .await?;
         Ok(())
     }
-    /// Who gets a ting that only names a session.
-    async fn session_recipient(tx: &mut PgConnection, ctx: &str, session: &str) -> Result<String> {
-        let owners: Vec<String> = sqlx::query_scalar(
-            "SELECT recipient FROM receiver_accounts WHERE receiver=$1 AND ctx=$2 LIMIT 2",
-        )
-        .bind(session)
-        .bind(ctx)
-        .fetch_all(tx)
-        .await?;
-        match owners.as_slice() {
-            [] => Ok(anonymous(session)),
-            [owner] => Ok(owner.clone()),
-            _ => Err(v_err(
-                "for is required when a session has more than one identity.",
-            )),
-        }
-    }
-    async fn target_receivers(
+    /// Who signed in on these sessions.
+    async fn session_owners(
         tx: &mut PgConnection,
         ctx: &str,
-        recipient: &str,
-        target: Option<&str>,
-    ) -> Result<Vec<String>> {
-        if let Some(anonymous) = recipient.strip_prefix("session:") {
-            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM receiver_sessions s WHERE s.id=$1 AND NOT EXISTS(SELECT 1 FROM receiver_accounts a WHERE a.receiver=s.id))")
-                .bind(anonymous)
-                .fetch_one(tx)
-                .await?;
-            return Ok(if exists && target.is_none_or(|id| id == anonymous) {
-                vec![anonymous.to_owned()]
-            } else {
-                vec![]
-            });
+        sessions: &[&str],
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let mut owners = HashMap::<String, Vec<String>>::new();
+        if sessions.is_empty() {
+            return Ok(owners);
         }
-        Ok(sqlx::query_scalar("SELECT receiver FROM receiver_accounts WHERE ctx=$1 AND recipient=$2 AND ($3::text IS NULL OR receiver=$3) ORDER BY receiver")
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT receiver,recipient FROM receiver_accounts WHERE ctx=$1 AND receiver=ANY($2) ORDER BY 1,2")
             .bind(ctx)
-            .bind(recipient)
-            .bind(target)
+            .bind(sessions)
             .fetch_all(tx)
-            .await?)
+            .await?;
+        for (session, owner) in rows {
+            owners.entry(session).or_default().push(owner);
+        }
+        Ok(owners)
     }
+    /// The live connections of each recipient.
+    async fn receivers_of(
+        tx: &mut PgConnection,
+        ctx: &str,
+        recipients: &[&str],
+    ) -> Result<HashMap<String, Vec<String>>> {
+        let mut receivers = HashMap::<String, Vec<String>>::new();
+        if recipients.is_empty() {
+            return Ok(receivers);
+        }
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT recipient,receiver FROM receiver_accounts WHERE ctx=$1 AND recipient=ANY($2)
+             UNION ALL SELECT r,s.id FROM unnest($2::text[]) r JOIN receiver_sessions s ON r='session:'||s.id WHERE NOT EXISTS(SELECT 1 FROM receiver_accounts a WHERE a.receiver=s.id)
+             ORDER BY 1,2",
+        )
+        .bind(ctx)
+        .bind(recipients)
+        .fetch_all(tx)
+        .await?;
+        for (recipient, receiver) in rows {
+            receivers.entry(recipient).or_default().push(receiver);
+        }
+        Ok(receivers)
+    }
+    /// Accepts one ting, or says why not.
     pub async fn send(
         &self,
         tx: &mut PgConnection,
         p: &AppAuthority,
         b: &Value,
     ) -> Result<(u16, Value)> {
+        let mut answers = self.send_many(tx, p, std::slice::from_ref(b)).await?;
+        answers.pop().unwrap()
+    }
+    /// Accepts up to 100 tings of one app with a fixed number of queries. Each has its own answer,
+    /// in the same order, and a refused one changes nothing for the others. Tings for the same
+    /// recipient arrive in this order.
+    pub async fn send_many(
+        &self,
+        tx: &mut PgConnection,
+        p: &AppAuthority,
+        tings: &[Value],
+    ) -> Result<Vec<Result<(u16, Value)>>> {
+        let (ctx, app) = (p.context.as_str(), p.app_id.as_str());
+        let drafts: Vec<Result<Draft>> = tings.iter().map(|b| self.draft(app, b)).collect();
+        let good = || drafts.iter().filter_map(|draft| draft.as_ref().ok());
+
+        let keys: Vec<&str> = good().map(|draft| draft.key).collect();
+        db::lock_keys(tx, &["send", ctx, app], &keys).await?;
+        let rows: Vec<(String, String, String)> = sqlx::query_as(concat!("SELECT key,fingerprint,response FROM keys WHERE ctx=$1 AND owner=$2 AND kind='send' AND key=ANY($3) AND expires>", epoch!()))
+            .bind(ctx)
+            .bind(app)
+            .bind(&keys)
+            .fetch_all(&mut *tx)
+            .await?;
+        let mut answered = HashMap::new();
+        for (key, fingerprint, response) in rows {
+            answered.insert(key, (fingerprint, decode(&response)?));
+        }
+
+        // Who gets it. A session that nobody signed in to is a recipient itself.
+        let new = |draft: &&Draft| !answered.contains_key(draft.key);
+        let types: Vec<&str> = good().filter(new).map(|draft| draft.typ).collect();
+        let sessions: Vec<&str> = good()
+            .filter(new)
+            .filter(|draft| draft.to.is_none())
+            .filter_map(|draft| draft.target)
+            .collect();
+        let owners = Self::session_owners(tx, ctx, &sessions).await?;
+        let recipient = |draft: &Draft| -> Result<String> {
+            match (draft.to, draft.target) {
+                (Some(to), _) => Ok(to.to_owned()),
+                (None, session) => {
+                    let session = session.unwrap_or_default();
+                    match owners.get(session).map(Vec::as_slice) {
+                        None | Some([]) => Ok(anonymous(session)),
+                        Some([owner]) => Ok(owner.clone()),
+                        _ => Err(v_err(
+                            "for is required when a session has more than one identity.",
+                        )),
+                    }
+                }
+            }
+        };
+        let mut schemas = HashMap::new();
+        if !types.is_empty() {
+            let rows: Vec<(String, String)> = sqlx::query_as("SELECT t.name,COALESCE(s.schema,'{}') FROM types t LEFT JOIN type_schemas s ON s.ctx=t.ctx AND s.name=t.name WHERE t.ctx=$1 AND t.app=$2 AND t.name=ANY($3)")
+                .bind(ctx)
+                .bind(app)
+                .bind(&types)
+                .fetch_all(&mut *tx)
+                .await?;
+            for (name, schema) in rows {
+                schemas.insert(name, v::schema(&decode(&schema)?)?);
+            }
+        }
+
+        // From here on nobody else changes anything for these recipients.
+        let mut counts = BTreeMap::<String, i64>::new();
+        for recipient in good().filter(new).filter_map(|draft| recipient(draft).ok()) {
+            *counts.entry(recipient).or_default() += 1;
+        }
+        let mut times = db::next_times(tx, ctx, app, &counts).await?;
+        if Self::session_owners(tx, ctx, &sessions).await? != owners {
+            // A session got an account, or lost it, before the recipient was locked.
+            return Err(Error::again());
+        }
+        let recipients: Vec<&str> = counts.keys().map(String::as_str).collect();
+        let receivers = Self::receivers_of(tx, ctx, &recipients).await?;
+        let rules = Rules::load(tx, ctx, recipients.iter().map(|&r| (r, app))).await?;
+
+        let mut accepted = Accepted::default();
+        let mut answers = vec![];
+        for draft in &drafts {
+            let draft = match draft {
+                Ok(draft) => draft,
+                Err(error) => {
+                    answers.push(Err(error.clone()));
+                    continue;
+                }
+            };
+            if let Some((original, response)) = answered.get(draft.key) {
+                answers.push(if *original == draft.fingerprint {
+                    Ok((200, response.clone()))
+                } else {
+                    Err(conflict(
+                        "idempotency_conflict",
+                        "This key was accepted with different content.",
+                    ))
+                });
+                continue;
+            }
+            let answer: Result<(u16, Value)> = (|| {
+                let schema = schemas.get(draft.typ).ok_or_else(Error::not_found)?;
+                if !schema.is_valid(&draft.body["data"]) {
+                    return Err(v_err(
+                        "data does not match this notification type's schema.",
+                    ));
+                }
+                let recipient = recipient(draft)?;
+                // Its own time, even if it is refused: so the order stays the one of the request.
+                let created = times.get_mut(&recipient).and_then(VecDeque::pop_front);
+                let to: Vec<&String> = receivers
+                    .get(&recipient)
+                    .into_iter()
+                    .flatten()
+                    .filter(|receiver| draft.target.is_none_or(|target| target == *receiver))
+                    .collect();
+                if draft.target.is_some() && to.is_empty() {
+                    return Err(Error::new(
+                        409,
+                        "session_gone",
+                        "The target session is inactive or does not belong to the recipient.",
+                        "Use an active session for this recipient.",
+                    ));
+                }
+                let created = created
+                    .filter(|_| rules.subscribed(&recipient, app))
+                    .ok_or_else(|| {
+                        Error::new(
+                            403,
+                            "recipient_not_registered",
+                            "The app does not have permission to notify this recipient.",
+                            "The recipient must subscribe; anonymous sessions register app_ids over WebSocket.",
+                        )
+                    })?;
+                if draft.required && !rules.required(&recipient, app) {
+                    return Err(Error::new(
+                        403,
+                        "required_delivery_not_enabled",
+                        "The recipient has not enabled required delivery for this app.",
+                        "The recipient must explicitly enable required delivery on their subscription.",
+                    ));
+                }
+                let mode = rules.mode(&recipient, app, draft.typ, draft.sender)?;
+                Ok(accepted.add(draft, recipient, to, created, mode))
+            })();
+            if let Ok((_, response)) = &answer {
+                answered.insert(
+                    draft.key.to_owned(),
+                    (draft.fingerprint.clone(), response.clone()),
+                );
+            }
+            answers.push(answer);
+        }
+        accepted.store(tx, ctx, app).await?;
+        Ok(answers)
+    }
+    /// Checks everything about a ting that needs no database.
+    fn draft<'a>(&self, app: &str, b: &'a Value) -> Result<Draft<'a>> {
         v::fields(
             b,
             &[
@@ -760,7 +1060,6 @@ impl Store {
             &["type", "data", "key"],
         )?;
         let typ = v::string(b, "type", 255)?;
-        let (ctx, app) = (p.context.as_str(), p.app_id.as_str());
         if !self.prefixes.owns(app, typ)? {
             return Err(Error::new(
                 403,
@@ -770,22 +1069,15 @@ impl Store {
             ));
         }
         let key = v::string(b, "key", 200)?;
-        let target = if b.get("session_id").is_some() {
-            Some(v::string(b, "session_id", 255)?)
-        } else {
+        let optional = |name| b.get(name).map(|_| v::string(b, name, 255)).transpose();
+        let target = optional("session_id")?;
+        let sender = if b["from"].is_null() {
             None
-        };
-        let sender = if b.get("from").is_some_and(|x| !x.is_null()) {
-            Some(v::string(b, "from", 255)?)
         } else {
-            None
+            optional("from")?
         };
-        let explicit_recipient = if b.get("for").is_some() {
-            Some(v::string(b, "for", 255)?)
-        } else {
-            None
-        };
-        if explicit_recipient.is_none() && target.is_none() {
+        let to = optional("for")?;
+        if to.is_none() && target.is_none() {
             return Err(v_err("Supply for, session_id, or both."));
         }
         let required = match b.get("delivery") {
@@ -800,119 +1092,17 @@ impl Store {
         if normalized.get("metadata").is_none() {
             normalized["metadata"] = json!({});
         }
-        let fingerprint = hex::encode(Sha256::digest(serde_json::to_vec(&normalized)?));
-        db::lock_key(tx, &["send", ctx, app, key]).await?;
-        if let Some((original, response)) = Self::answered(tx, ctx, app, "send", key).await? {
-            if original != fingerprint {
-                return Err(conflict(
-                    "idempotency_conflict",
-                    "This key was accepted with different content.",
-                ));
-            }
-            return Ok((200, decode(&response)?));
-        }
-        let schema: Option<String> = sqlx::query_scalar("SELECT COALESCE(s.schema,'{}') FROM types t LEFT JOIN type_schemas s ON s.ctx=t.ctx AND s.name=t.name WHERE t.ctx=$1 AND t.app=$2 AND t.name=$3")
-            .bind(ctx)
-            .bind(app)
-            .bind(typ)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let schema = decode(&schema.ok_or_else(Error::not_found)?)?;
-        if !v::schema(&schema)?.is_valid(&b["data"]) {
-            return Err(v_err(
-                "data does not match this notification type's schema.",
-            ));
-        }
-        let recipient = match (explicit_recipient, target) {
-            (Some(recipient), _) => recipient.to_owned(),
-            (None, Some(target)) => Self::session_recipient(tx, ctx, target).await?,
-            _ => unreachable!(),
-        };
-        let created = db::next_created(tx, ctx, &recipient).await?;
-        if explicit_recipient.is_none()
-            && let Some(target) = target
-            && Self::session_recipient(tx, ctx, target).await? != recipient
-        {
-            // The session got an account, or lost it, before the recipient was locked.
-            return Err(Error::again());
-        }
-        let receivers = Self::target_receivers(tx, ctx, &recipient, target).await?;
-        if target.is_some() && receivers.is_empty() {
-            return Err(Error::new(
-                409,
-                "session_gone",
-                "The target session is inactive or does not belong to the recipient.",
-                "Use an active session for this recipient.",
-            ));
-        }
-        let rules = Rules::load(tx, ctx, [(recipient.as_str(), app)]).await?;
-        if !rules.subscribed(&recipient, app) {
-            return Err(Error::new(
-                403,
-                "recipient_not_registered",
-                "The app does not have permission to notify this recipient.",
-                "The recipient must subscribe; anonymous sessions register app_ids over WebSocket.",
-            ));
-        }
-        if required && !rules.required(&recipient, app) {
-            return Err(Error::new(
-                403,
-                "required_delivery_not_enabled",
-                "The recipient has not enabled required delivery for this app.",
-                "The recipient must explicitly enable required delivery on their subscription.",
-            ));
-        }
-        let mode = rules.mode(&recipient, app, typ, sender)?;
-        let silent = mode == "silent";
-        let mid = id("msg");
-        let mut full = json!({"id":mid,"created_at":created,"type":typ,"data":b["data"],"metadata":normalized["metadata"],"for":if recipient.starts_with("session:"){None}else{Some(&recipient)},"from":sender,"session_id":target,"key":key,"silent":silent,"read":false});
-        if required {
-            full["delivery"] = "required".into();
-        }
-        if mode != "blocked" {
-            sqlx::query("INSERT INTO tings(id,ctx,app,recipient,type,created,body,silent,session_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-                .bind(&mid)
-                .bind(ctx)
-                .bind(app)
-                .bind(&recipient)
-                .bind(typ)
-                .bind(&created)
-                .bind(full.to_string())
-                .bind(silent)
-                .bind(target)
-                .execute(&mut *tx)
-                .await?;
-            if silent {
-                sqlx::query("INSERT INTO silent_state(message) VALUES($1)")
-                    .bind(&mid)
-                    .execute(&mut *tx)
-                    .await?;
-                Self::ensure_schedule(tx, ctx, &recipient).await?;
-            } else {
-                sqlx::query("INSERT INTO deliveries(hook,message) SELECT id,$1 FROM hooks WHERE ctx=$2 AND recipient=$3 AND ($4::text IS NULL OR receiver=$4)")
-                    .bind(&mid)
-                    .bind(ctx)
-                    .bind(&recipient)
-                    .bind(target)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query("INSERT INTO session_deliveries(receiver,message) SELECT r,$1 FROM unnest($2::text[]) r")
-                    .bind(&mid)
-                    .bind(&receivers)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query("SELECT pg_notify('ting_wake','r:'||receiver) FROM (SELECT receiver FROM session_deliveries WHERE message=$1 UNION SELECT h.receiver FROM deliveries d JOIN hooks h ON h.id=d.hook WHERE d.message=$1 AND h.receiver IS NOT NULL) receivers")
-                    .bind(&mid)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-        let mut response = json!({"id":mid,"created_at":created,"status":if mode=="blocked"{"blocked"}else{"accepted"},"key":key,"mode":mode,"silent":silent,"for":full["for"],"session_id":target});
-        if required {
-            response["delivery"] = "required".into();
-        }
-        Self::answer(tx, (ctx, app, "send", key), &fingerprint, &response).await?;
-        Ok((202, response))
+        Ok(Draft {
+            body: b,
+            typ,
+            key,
+            to,
+            target,
+            sender,
+            required,
+            fingerprint: hex::encode(Sha256::digest(serde_json::to_vec(&normalized)?)),
+            metadata: normalized["metadata"].take(),
+        })
     }
     pub async fn tings(
         &self,
@@ -1452,7 +1642,10 @@ impl Store {
             .bind(owner)
             .execute(&mut *tx)
             .await?;
-        let receivers = Self::target_receivers(tx, ctx, owner, None).await?;
+        let receivers = Self::receivers_of(tx, ctx, &[owner])
+            .await?
+            .remove(owner)
+            .unwrap_or_default();
         if receivers.is_empty() {
             return Ok(());
         }

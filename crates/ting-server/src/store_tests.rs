@@ -713,3 +713,57 @@ async fn verified_app_registration_is_idempotent_and_cannot_cross_apps() {
     );
     assert!(run!(db, store.register_app_type(&authority, "silicon-organizations", &json!({"type":"silicon-organizations.roleChanged","description":"Different description","schema":{}}))).is_err());
 }
+
+#[tokio::test]
+async fn many_tings_get_separate_answers_and_keep_their_order() {
+    let (db, store, p, _) = fixture().await;
+    attach(&db, &store, &p, "s1").await;
+    // Data that was moved here can have a subscription without this row.
+    change(&db, "DELETE FROM recipients WHERE recipient=$1", "alice").await;
+    let mut wrong = body("wrong");
+    wrong["data"]["n"] = "one".into();
+    let mut stranger = body("stranger");
+    stranger["for"] = "bob".into();
+    let mut changed = body("first");
+    changed["data"]["n"] = 2.into();
+    let mut lost = body("lost");
+    lost.as_object_mut().unwrap().remove("for");
+    lost["session_id"] = "gone".into();
+    let tings = [
+        body("first"),
+        wrong,
+        stranger,
+        body("second"),
+        body("first"),
+        changed,
+        lost,
+        json!({"type":"demo.buildDone"}),
+        body("third"),
+    ];
+    let answers = run!(db, store.send_many(&app(), &tings)).unwrap();
+    let status = |answer: &Result<(u16, Value)>| match answer {
+        Ok((status, _)) => *status,
+        Err(error) => error.status,
+    };
+    let found: Vec<u16> = answers.iter().map(status).collect();
+    assert_eq!(found, [202, 400, 403, 202, 200, 409, 409, 400, 202]);
+    let ting = |n: usize| answers[n].as_ref().unwrap().1.clone();
+    assert_eq!(ting(0), ting(4));
+    let got = take(&db, &store, "s1").await.unwrap().unwrap();
+    let got: Vec<_> = got["tings"].as_array().unwrap().iter().collect();
+    assert_eq!(got.len(), 3);
+    for (n, sent) in [0, 3, 8].into_iter().enumerate() {
+        assert_eq!(got[n]["id"], ting(sent)["id"]);
+        assert_eq!(got[n]["created_at"], ting(sent)["created_at"]);
+    }
+    // Somebody who was refused leaves nothing behind.
+    let rows: Vec<String> = sqlx::query_scalar("SELECT recipient FROM recipients ORDER BY 1")
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, ["alice"]);
+    assert_eq!(
+        run!(db, store.send(&app(), &body("second"))).unwrap(),
+        (200, ting(3))
+    );
+}
