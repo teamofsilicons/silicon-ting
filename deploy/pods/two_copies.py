@@ -230,7 +230,7 @@ class Load:
         self.balancer.stopping = True
         check(not self.wrong, "a request failed", self.wrong[:5])
         everything = set(self.sent)
-        stored = [t for t in inbox(self.token, 2) if t["data"].get("sender") is not None]
+        stored = [t for t in inbox(self.token, 2, alone=True) if t["data"].get("sender") is not None]
         check({t["id"] for t in stored} == everything and len(stored) == len(everything), "the inbox has exactly the accepted tings",
               f"{len(stored)} stored, {len(everything)} accepted")
         for n, receiver in enumerate(self.receivers):

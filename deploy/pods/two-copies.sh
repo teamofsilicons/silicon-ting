@@ -45,7 +45,7 @@ docker exec "$n-db" psql -qU postgres -c "CREATE USER ting NOSUPERUSER" -c "CREA
 sql() { docker exec "$n-db" psql -U ting -d "${2:-ting}" -Atc "$1"; }
 
 docker run -d --name "$n-services" --network "$n" --network-alias backend.accounts.teamofsilicons.com \
-  --network-alias backend.apps.teamofsilicons.com -v "$n-certs:/certs" "$n-tools" python -u /services.py > /dev/null
+  --network-alias backend.apps.teamofsilicons.com --network-alias accounts.teamofsilicons.com --network-alias apps.teamofsilicons.com -v "$n-certs:/certs" "$n-tools" python -u /services.py > /dev/null
 for _ in $(seq 60); do docker logs "$n-services" 2>&1 | grep -q ready && break; sleep 0.5; done
 docker run -d --name "$n-tester" --network "$n" -v "$n-certs:/certs:ro" -e TING_ACCOUNTS_WEBHOOK_SECRET=made-up-webhook-secret -e KEEP_GOING="${KEEP_GOING:-}" \
   "$n-tools" sleep 86400 > /dev/null
@@ -160,8 +160,10 @@ if [ -n "${OLD_IMAGE:-}" ] && [ "${PART:-moved}" = moved ]; then
 echo "A server with SQLite is used, and then its data moves to Postgres"
 docker rm -f "$n-1" "$n-2" > /dev/null 2>&1 || true
 docker volume create "$n-old" > /dev/null
-docker run -d --name "$n-1" --network-alias ting-1 --network-alias ting-2 "${settings[@]}" -v "$n-old:/data" -e RUST_LOG=info -e TING_BIND=0.0.0.0:8080 -e TING_DATABASE_PATH=/data/ting.sqlite "$OLD_IMAGE" > /dev/null
-for _ in $(seq 100); do docker exec "$n-tester" python -c "import urllib.request as u; u.urlopen('http://ting-1:8080/healthz', timeout=1)" > /dev/null 2>&1 && break; sleep 0.2; done
+docker run -d --name "$n-1" --network-alias ting-1 --network-alias ting-2 "${settings[@]}" -v "$n-old:/data" -e RUST_LOG=info -e TING_BIND=0.0.0.0:8080 -e TING_DATABASE_PATH=/data/ting.sqlite \
+  -e TING_PUBLIC_ORIGIN=https://backend.ting.teamofsilicons.com -e TING_FRONTEND_ORIGIN=https://ting.teamofsilicons.com -e TING_DOCS_URL=https://ting.teamofsilicons.com/docs "$OLD_IMAGE" > /dev/null
+for _ in $(seq 100); do docker exec "$n-tester" python -c "import urllib.request as u; u.urlopen('http://ting-1:8080/healthz', timeout=1)" > /dev/null 2>&1 && up=1 && break; sleep 0.2; done
+[ -n "${up:-}" ] || { echo "FAILED: the old server does not start"; exit 1; }
 step moved fill
 docker stop "$n-1" > /dev/null
 docker rm "$n-1" > /dev/null

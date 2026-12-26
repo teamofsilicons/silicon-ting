@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ting_test import AUTHORS, PEOPLE, uid
 
-HOSTS = ["backend.accounts.teamofsilicons.com", "backend.apps.teamofsilicons.com"]
+# The last two are what the server with SQLite calls.
+HOSTS = ["backend.accounts.teamofsilicons.com", "backend.apps.teamofsilicons.com", "accounts.teamofsilicons.com", "apps.teamofsilicons.com"]
 BASIC = "Basic " + base64.b64encode(b"ting:made-up-app-secret").decode()
 used, ended, seen = set(), set(), {}
 down = threading.Event()

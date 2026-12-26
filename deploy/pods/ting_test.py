@@ -143,15 +143,15 @@ def send(to, data=None, app="dm", kind="dm.messageReceived", copy=1, k=None, tim
     return call("POST", "/v1/tings", body, token or app_token(app, "tings.send"), copy, timeout=timeout)
 
 
-def inbox(token, copy=1, **filters):
-    """The whole inbox, page by page and every page at the next copy."""
+def inbox(token, copy=1, alone=False, **filters):
+    """The whole inbox, page by page and every page at the next copy, unless this copy is alone."""
     rows, cursor = [], None
     while True:
         query = "&".join(f"{k}={v}" for k, v in {"limit": 100, **filters, **({"cursor": cursor} if cursor else {})}.items())
         page = want(call("GET", f"/v1/inbox?{query}", token=token, copy=copy), 200)
         rows += page["items"]
         cursor = page.body.get("next_cursor")
-        copy = 3 - copy
+        copy = copy if alone else 3 - copy
         if not cursor:
             return rows
 
