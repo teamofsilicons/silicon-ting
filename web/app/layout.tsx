@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 import { DM_Serif_Display, Geist, IBM_Plex_Mono, Inter } from 'next/font/google';
+import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 import { Providers } from '@/components/ting/providers';
 import '@teamofsilicons/silicon-ui/styles.css';
+import { tingBackend } from '@/lib/endpoints';
 import './globals.css';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-geist' });
@@ -18,12 +20,14 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: '#141711' };
 
-// Applies a saved dark or system appearance before first paint. The build hashes this script into the page's CSP.
+// Applies a saved dark or system appearance before first paint. proxy.ts allows this script by its nonce.
 const theme = `try{var t=localStorage.getItem('ting.theme');if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.dataset.theme='dark'}catch(e){}`;
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="en" data-theme="light" data-accent="neutral" data-corners="squircle" className={[geist.variable, inter.variable, mono.variable, serif.variable].join(' ')} suppressHydrationWarning>
-    <head><script dangerouslySetInnerHTML={{ __html: theme }} /></head>
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Reading a header also renders each page on request, with the addresses set at that moment.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+  return <html lang="en" data-ting-backend={tingBackend()} data-theme="light" data-accent="neutral" data-corners="squircle" className={[geist.variable, inter.variable, mono.variable, serif.variable].join(' ')} suppressHydrationWarning>
+    <head><script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: theme }} /></head>
     <body><Providers>{children}</Providers></body>
   </html>;
 }

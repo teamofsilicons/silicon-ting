@@ -1,12 +1,38 @@
-name: Build backend deployment
+name: Backend
 on:
+  pull_request:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['server-*']
 permissions:
   contents: read
+
+# Pull requests run the shared checks. A main push calls the shared deploy workflow,
+# which keeps deployment off until SILICON_DEPLOYS is enabled.
+concurrency:
+  group: backend-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/check.yml@main
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+      statuses: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
+    secrets:
+      aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}
+
   server:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/server-')
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +56,7 @@ jobs:
           path: backend-build/*
           if-no-files-found: error
   caddy:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/server-')
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +95,7 @@ jobs:
           path: backend-build/*
           if-no-files-found: error
   publish:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/server-')
     needs: [server, caddy]
     runs-on: ubuntu-24.04
     permissions:

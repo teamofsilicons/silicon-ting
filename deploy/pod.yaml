@@ -1,0 +1,46 @@
+# What Ting's backend needs to run as pods. The infrastructure project turns this into Kubernetes files.
+# deploy/pods/README.md explains it in full sentences.
+name: ting
+group: core
+host: backend.ting.teamofsilicons.com
+serve: ["/server", "serve"]
+migrate: ["/server", "migrate"]
+port: 8080
+needs:
+  postgres: true
+  files: []
+  valkey: false            # copies wake each other with Postgres' LISTEN/NOTIFY
+  other: []
+env:
+  SILICON_TING_BACKEND_URL: Where this backend answers; sign-in returns to this address
+  SILICON_TING_URL: Ting's website; the browser may call the backend from there
+  SILICON_ACCOUNTS_BACKEND_URL: Where Accounts answers
+  SILICON_APPS_BACKEND_URL: Where Silicon Apps answers
+  TING_BROWSER_ORIGINS: More websites whose pages may call the backend, separated by commas
+  TING_TYPE_PREFIX_ALIASES: Short type prefixes that belong to an app with another id, as JSON. The migrate command reads it too
+  TING_DATABASE_CONNECTIONS: Database connections per copy, 5 when left out
+  TING_DRAIN_SECONDS: How long a stopping copy still takes requests while the load balancer moves on, 5 when left out
+  RUST_LOG: How much is logged, info when left out
+secrets:
+  - DATABASE_URL
+  - TING_ENCRYPTION_KEY            # 32 bytes in hex. Must be the one in use today: it opens the saved sign-ins
+  - TING_ACCOUNTS_APP_SECRET       # Ting's app secret at Accounts
+  - TING_ACCOUNTS_WEBHOOK_SECRET   # checks the events that Accounts sends
+optional:
+  - SILICON_TING_BACKEND_URL
+  - SILICON_TING_URL
+  - SILICON_ACCOUNTS_BACKEND_URL
+  - SILICON_APPS_BACKEND_URL
+  - TING_TYPE_PREFIX_ALIASES
+  - TING_DATABASE_CONNECTIONS
+  - TING_DRAIN_SECONDS
+  - RUST_LOG
+calls: [accounts, apps]
+size: { cpu: 100m, memory: 64Mi, memory_limit: 256Mi, tmp: 8Mi }
+scale: { min: 1, max: 6, cpu_percent: 70 }   # one is enough; during an update two run next to each other
+max_request_mb: 2                  # Ting itself refuses more than 1 MiB
+max_request_seconds: 60
+stop_seconds: 30                   # it stops by itself within 25
+live_connections: true             # WebSocket /v1/ws, open for days, a ping every 5 seconds
+jobs: []                           # the server does its timed work itself; several copies never do it twice
+data_today: sqlite

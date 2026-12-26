@@ -49,14 +49,33 @@ When you change code in a folder, update its README and its Last updated date.
 
 Copy `.env.example` to `.env`, fill the registered Ting app secret and encryption key, and export the values before starting the server. The server needs access to Silicon Accounts; it does not accept mock identities.
 
+The server needs a Postgres database. Put its address into `DATABASE_URL`; `migrate` prepares it, once before each new version.
+
 ```sh
+cargo run -p silicon-ting-server -- migrate
 cargo run -p silicon-ting-server
 cd web
 npm ci
 npm run dev
 ```
 
-Use `cargo check --workspace`, `cargo fmt --all --check`, and `npm run build` in `web` to verify a change. Run `cargo test --workspace` for local storage, protocol, client, and HTTP fixture tests. These use disposable mock Accounts/Apps endpoints and no real credentials; production identity verification remains connected to Silicon Accounts.
+Use `cargo check --workspace`, `cargo fmt --all --check`, and `npm run build` in `web` to verify a change. Run `bash deploy/pods/with-postgres.sh cargo test --workspace` (it starts an empty Postgres in Docker) for local storage, protocol, client, and HTTP fixture tests. These use disposable mock Accounts/Apps endpoints and no real credentials; production identity verification remains connected to Silicon Accounts.
+
+## Your own Ting server
+
+**After version 0.4, the server needs Postgres.** It no longer keeps its data in SQLite files. The `ting` command and the receivers on people's computers stay as they are.
+
+- [Run the server](deploy/pods/README.md): one small image, one Postgres database, nothing kept on the disk.
+- **Move your data from 0.4.** Stop the old server, copy both files, then prepare the database and move:
+
+  ```sh
+  sqlite3 /data/ting.sqlite ".backup '/copy/ting.sqlite'"
+  sqlite3 /data/ting.sqlite.auth ".backup '/copy/ting.sqlite.auth'"
+  ting-server migrate
+  ting-move-data --from /copy/ting.sqlite
+  ```
+
+  Both programs read the database's address from `DATABASE_URL`. `ting-move-data` compares every row afterwards and never changes the old files. Keep the same `TING_ENCRYPTION_KEY`, or everybody has to sign in again. [All details](crates/ting-move-data/README.md)
 
 ## Releases
 

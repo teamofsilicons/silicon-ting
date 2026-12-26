@@ -1,0 +1,12 @@
+# Only what the backend is built from goes into the image build: no .git, settings, keys, website, build
+# output or local data.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+**/target
+**/.env*
+**/*.pem
+**/*.key
+**/*.sqlite*
+**/*.db*

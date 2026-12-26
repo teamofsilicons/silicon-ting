@@ -19,9 +19,7 @@ jobs:
           - { runner: windows-11-arm, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
     env:
-      TING_API_URL: https://backend.ting.teamofsilicons.com
       TING_REPOSITORY_URL: https://github.com/teamofsilicons/silicon-ting
-      TING_DOCS_URL: https://ting.teamofsilicons.com/docs
       TING_RUST_PACKAGE: silicon-ting-client
     steps:
       - uses: actions/checkout@v4

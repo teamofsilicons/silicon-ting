@@ -1,13 +1,23 @@
 import type { NextConfig } from 'next';
-import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 
-// Production is a static export served by Vercel; the origin routes /v1, including WebSockets, to the backend.
-// The development server proxies /v1 to a local backend instead.
-export default function config(phase: string): NextConfig {
-  const turbopack = { root: process.cwd() };
-  if (phase === PHASE_DEVELOPMENT_SERVER) {
-    const api = process.env.TING_DEV_API || 'http://127.0.0.1:8080';
-    return { turbopack, async rewrites() { return [{ source: '/v1/:path*', destination: `${api}/v1/:path*` }]; } };
-  }
-  return { turbopack, output: 'export', distDir: 'dist', poweredByHeader: false };
-}
+// Pages only. The browser calls the backend at its own address (lib/endpoints.ts); nothing here forwards to it.
+// proxy.ts adds the Content-Security-Policy, which differs for each request.
+const config: NextConfig = {
+  turbopack: { root: process.cwd() },
+  poweredByHeader: false,
+  // The site has no images to resize, so that service stays off.
+  images: { unoptimized: true },
+  async headers() {
+    return [{
+      source: '/:path*',
+      headers: [
+        { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+      ],
+    }];
+  },
+};
+export default config;

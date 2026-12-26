@@ -17,14 +17,16 @@ export function detectedTimezone(): string | undefined {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; }
   catch { return; }
 }
+// The server writes the backend address into every page; see lib/endpoints.ts.
+export const backendUrl = (path: string) => new URL(path, document.documentElement.dataset.tingBackend).href;
 let sessionGeneration = 0;
 export function sessionChanged() { sessionGeneration++; }
-// All browser credentials stay in the HttpOnly, host-only cookie.
+// All browser credentials stay in the backend's HttpOnly, host-only cookie.
 export async function api<T>(path: string, method = 'GET', body?: unknown, headers?: Record<string, string>): Promise<T> {
   const generation = sessionGeneration;
   const timezone = detectedTimezone();
   let response: Response;
-  try { response = await fetch(path, { method, credentials: 'same-origin', signal: AbortSignal.timeout(25_000), headers: { Accept: 'application/json', ...(timezone ? { 'X-Ting-Timezone': timezone } : {}), ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  try { response = await fetch(backendUrl(path), { method, credentials: 'include', signal: AbortSignal.timeout(25_000), headers: { Accept: 'application/json', ...(timezone ? { 'X-Ting-Timezone': timezone } : {}), ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }); }
   catch { throw new ApiError(503, 'service_unavailable', 'Ting could not reach the service.', 'Check your connection and try again.'); }
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) throw new ApiError(response.status || 503, 'service_unavailable', 'Ting could not reach the service.', 'Please try again in a moment.');

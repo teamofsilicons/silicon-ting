@@ -1,3 +1,4 @@
+pub mod endpoints;
 pub mod websocket;
 #[cfg(windows)]
 pub mod windows;
@@ -318,7 +319,7 @@ impl Client {
             Error::new(
                 "invalid_server_response",
                 "Server returned an invalid response.",
-                "Check the API origin and client/server compatibility.",
+                "Check ting-backend-url and client/server compatibility.",
                 true,
             )
         })?;
@@ -357,6 +358,8 @@ impl Client {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProofOperation {
     Send,
+    /// Up to 100 sends in one request. Each gets its own result.
+    SendMany,
     Register,
     Subscriptions,
     Revoke,
@@ -368,6 +371,7 @@ impl ProofOperation {
     pub fn path(self) -> &'static str {
         match self {
             Self::Send => "/v1/tings",
+            Self::SendMany => "/v1/tings/batch",
             Self::Register => "/v1/subscriptions",
             Self::Subscriptions => "/v1/subscriptions/query",
             Self::Revoke => "/v1/subscriptions/revoke",
@@ -393,10 +397,29 @@ impl Prepared {
             return Err(Error::input("Request exceeds its byte limit."));
         }
         let v = strict_json(&bytes)?;
+        if operation == ProofOperation::SendMany {
+            let tings = v
+                .as_object()
+                .filter(|body| body.len() == 1)
+                .and_then(|body| body["tings"].as_array())
+                .filter(|tings| (1..=100).contains(&tings.len()))
+                .ok_or_else(|| {
+                    Error::input("The request must be {\"tings\":[…]} with 1 to 100 sends.")
+                })?;
+            for ting in tings {
+                Self::new(ProofOperation::Send, ting.to_string().into_bytes())?;
+            }
+            return Ok(Self {
+                body: bytes,
+                value: v,
+                operation,
+            });
+        }
         let obj = v
             .as_object()
             .ok_or_else(|| Error::input("Request must be a JSON object."))?;
         let (required, optional): (&[&str], &[&str]) = match operation {
+            ProofOperation::SendMany => unreachable!("checked above"),
             ProofOperation::Send => (
                 &["type", "key", "data"],
                 &["for", "session_id", "from", "metadata", "delivery"],
@@ -513,9 +536,16 @@ impl Prepared {
         )
     }
 }
+fn official_accounts() -> String {
+    endpoints::ACCOUNTS_BACKEND.default.into()
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
     pub api_url: String,
+    /// The Silicon Accounts backend that issued this sign-in. Sign-ins saved before addresses
+    /// could be changed all came from the default one.
+    #[serde(default = "official_accounts")]
+    pub accounts_backend_url: String,
     pub id: String,
     pub token: String,
     #[serde(default)]
@@ -685,8 +715,24 @@ impl Profile {
         if s.api_url != origin {
             return Err(Error::new(
                 "session_api_mismatch",
-                "Saved session belongs to a different API origin.",
-                "Use its API URL or a separate SILICON_HOME profile.",
+                "Saved session belongs to a different Ting backend.",
+                "Use its ting-backend-url or a separate SILICON_HOME profile.",
+                false,
+            ));
+        }
+        Ok(s)
+    }
+    /// The saved sign-in, only when `accounts` issued it.
+    pub fn session_from(&self, origin: &str, accounts: &str) -> Result<Session> {
+        let s = self.session(origin)?;
+        if s.accounts_backend_url != accounts {
+            return Err(Error::new(
+                "session_accounts_mismatch",
+                format!(
+                    "This saved sign-in came from {}, and Ting is now set to {accounts}.",
+                    s.accounts_backend_url
+                ),
+                "Run ting login with a short-lived token from the new Silicon Accounts, or change accounts-backend-url back.",
                 false,
             ));
         }

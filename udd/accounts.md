@@ -1,15 +1,12 @@
 # Silicon Accounts integration
 
-Ting's Silicon Apps ID is `ting`. Its sign-in provider is `https://accounts.teamofsilicons.com`; app metadata and authors come from `https://apps.teamofsilicons.com`. Configure the app through the [developer portal](https://developers.teamofsilicons.com), `silicon-apps` and `silicon-accounts`.
+Ting's Silicon Apps ID is `ting`. People sign in at `https://accounts.teamofsilicons.com`. Ting's server calls `https://backend.accounts.teamofsilicons.com`, and reads app metadata and authors from `https://backend.apps.teamofsilicons.com`. Configure the app through the [developer portal](https://developers.teamofsilicons.com), `silicon-apps` and `silicon-accounts`.
 
 ## Accounts and sign-in sessions
 
 Receiver sessions exist independently of identity and may be anonymous. An identity may be attached while a session is active; all active attached sessions are listed for that user. Receiver sessions disappear when their WebSocket is lost, while the sign-in credentials below persist. Only Carbons and Silicons are account identities. Store Accounts `uuid` as the stable account key; display its current `id` (`c:…` or `si:…`). A handle can change and is never proof that two accounts are the same.
 
-A Carbon follows Ting's hosted sign-in flow. Ting binds one-use state and a PKCE verifier to the browser and exchanges the returning code with its server-side app secret. Registered callbacks are:
-
-- `https://ting.teamofsilicons.com/v1/session/callback`
-- `https://backend.ting.teamofsilicons.com/v1/session/callback`
+A Carbon follows Ting's hosted sign-in flow. Ting binds one-use state and a PKCE verifier to the browser and exchanges the returning code with its server-side app secret. The registered callback is `https://backend.ting.teamofsilicons.com/v1/session/callback`.
 
 A Silicon creates an SLT with its existing Accounts sign-in:
 
@@ -23,6 +20,21 @@ The Accounts token response includes a 30-minute access token, a refresh token a
 
 If an integration separately uses the token exchange refresh grant, refresh tokens work once: serialize refreshes, save the replacement immediately, and never retry after an uncertain response. Replay revokes the complete token family. Introspection does not spend the token or extend its expiry.
 
+## Your own Silicon Accounts
+
+A company that runs its own Accounts and its own Ting sets one address on the computer that runs Ting:
+
+```sh
+ting config set accounts-backend-url https://backend.accounts.example.com
+ting-server
+```
+
+`ting` and `ting-server` both read it. `SILICON_ACCOUNTS_BACKEND_URL` and `--accounts-backend-url` do the same for one environment or one run. Ting reads the sign-in page from that address (`/.well-known/openid-configuration`), so there is nothing else to look up. The address must use HTTPS, except on the same computer.
+
+Register Ting as the app `ting` in your Accounts and give the server the secrets that Accounts issues, in `TING_ACCOUNTS_APP_SECRET` and `TING_ACCOUNTS_WEBHOOK_SECRET`. Each Accounts issues its own; never reuse a secret from another one.
+
+Sign-ins belong to the Accounts that issued them. After the address changes, everyone signs in again, and Ting sends no token from one Accounts to another. The earlier sign-ins work again if you change the address back. Notifications and preferences stay. Before it sends a token, `ting` also checks that the Ting backend it calls uses the Accounts it is set to, and stops with `accounts_mismatch` otherwise. The Ting at `backend.ting.teamofsilicons.com` accepts only `backend.accounts.teamofsilicons.com`.
+
 ## App verification and User verification
 
 An app obtains a proof addressed to `ting` from Accounts. Use App verification for actions performed by the application and User verification for actions requiring a user's identity. Ting verifies proofs server-side with its own app credentials through `POST /v1/proofs/verify`.
@@ -35,7 +47,7 @@ Recipient subscriptions and notification preferences remain under the recipient 
 
 ## Configuration
 
-Keep `TING_ACCOUNTS_APP_SECRET`, `TING_ACCOUNTS_WEBHOOK_SECRET` and `TING_ENCRYPTION_KEY` on the backend. Never put them in frontend environment variables, native packages or source control. The app webhook is `https://ting.teamofsilicons.com/v1/accounts/webhook`.
+Keep `TING_ACCOUNTS_APP_SECRET`, `TING_ACCOUNTS_WEBHOOK_SECRET` and `TING_ENCRYPTION_KEY` on the backend. Never put them in frontend environment variables, native packages or source control. The app webhook is `https://backend.ting.teamofsilicons.com/v1/accounts/webhook`.
 
 Use `silicon-accounts app --app-id ting config get` before a configuration change. Arrays replace existing values, so preserve all callbacks and allowed origins. Enable device flow for the CLI. App authors can manage sign-in configuration; token exchange and proof verification require the app's own credentials.
 

@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/next.mjs dev --hostname 127.0.0.1",
-    "build": "node scripts/next.mjs build && node scripts/csp.mjs",
-    "preview": "npx serve@14 dist",
+    "build": "node scripts/next.mjs build",
+    "start": "node scripts/next.mjs start",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

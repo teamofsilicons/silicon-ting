@@ -1,5 +1,6 @@
 //! Silicon Accounts owns identity and session lifetime; upstream tokens stay encrypted here.
 use crate::{
+    db::Db,
     error::{Error, Result},
     validation as v,
 };
@@ -9,14 +10,14 @@ use aes_gcm::{
 };
 use axum::http::HeaderMap;
 use rand::RngCore;
-use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgExecutor};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -49,7 +50,7 @@ struct Session {
 }
 pub struct Auth {
     prefixes: crate::namespaces::Prefixes,
-    db: Mutex<Connection>,
+    db: Db,
     cipher: Aes256Gcm,
     accounts: String,
     app_id: String,
@@ -57,7 +58,12 @@ pub struct Auth {
     apps_url: String,
     http: reqwest::Client,
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    sign_in_page: Mutex<Option<(Instant, url::Url)>>,
 }
+/// How long a login waits for the answer that another copy gets for the same credential.
+const SAME_LOGIN: Duration = Duration::from_secs(20);
+/// How long Accounts lets others keep its discovery document.
+const DISCOVERY: Duration = Duration::from_secs(300);
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -118,29 +124,16 @@ fn identity(account: &Value) -> Result<(&str, &str, &str)> {
     Ok((uuid, id, kind))
 }
 impl Auth {
-    pub fn new(config: &crate::Config) -> anyhow::Result<Self> {
+    pub fn new(config: &crate::Config, db: Db) -> anyhow::Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let key = hex::decode(&config.encryption_key)?;
         anyhow::ensure!(
             key.len() == 32,
             "TING_ENCRYPTION_KEY must contain 32 random bytes in hex"
         );
-        let file = format!("{}.auth", config.database_path);
-        let db = Connection::open(&file)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
-        }
-        db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-          CREATE TABLE IF NOT EXISTS account_sessions(id TEXT PRIMARY KEY,payload BLOB NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,revoke_pending INTEGER NOT NULL DEFAULT 0);
-          CREATE TABLE IF NOT EXISTS account_logins(id TEXT PRIMARY KEY,credential_hash TEXT NOT NULL,response BLOB NOT NULL,session TEXT NOT NULL);
-          CREATE UNIQUE INDEX IF NOT EXISTS account_login_credential ON account_logins(credential_hash);
-          CREATE TABLE IF NOT EXISTS account_exchanges(id TEXT PRIMARY KEY,credential_hash TEXT NOT NULL UNIQUE);")?;
         Ok(Self {
             prefixes: config.type_prefix_aliases.clone(),
-            db: Mutex::new(db),
+            db,
             cipher: Aes256Gcm::new_from_slice(&key)
                 .map_err(|_| anyhow::anyhow!("Invalid encryption key"))?,
             accounts: config.accounts_url.trim_end_matches('/').into(),
@@ -153,7 +146,49 @@ impl Auth {
                 .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             locks: Mutex::new(HashMap::new()),
+            sign_in_page: Mutex::new(None),
         })
+    }
+    /// The page where people sign in, as the configured Accounts publishes it. It is not derived
+    /// from the backend address, so changing that one address is enough.
+    pub async fn sign_in_page(&self) -> Result<url::Url> {
+        let known = self.sign_in_page.lock().unwrap().clone();
+        if let Some((read, page)) = &known
+            && read.elapsed() < DISCOVERY
+        {
+            return Ok(page.clone());
+        }
+        match self.discover_sign_in_page().await {
+            Ok(page) => {
+                *self.sign_in_page.lock().unwrap() = Some((Instant::now(), page.clone()));
+                Ok(page)
+            }
+            // An Accounts outage should not lose a page that was right minutes ago.
+            Err(error) => known.map(|(_, page)| page).ok_or(error),
+        }
+    }
+    async fn discover_sign_in_page(&self) -> Result<url::Url> {
+        let document = self
+            .upstream(self.http.get(format!(
+                "{}/.well-known/openid-configuration",
+                self.accounts
+            )))
+            .await
+            .map_err(|_| {
+                Error::unavailable("Silicon Accounts could not be reached to start sign-in.")
+            })?;
+        document["authorization_endpoint"]
+            .as_str()
+            .and_then(|page| url::Url::parse(page).ok())
+            .filter(|page| {
+                ting_client::api_origin(&page.origin().ascii_serialization()).is_ok()
+                    && page.username().is_empty()
+                    && page.password().is_none()
+                    && page.fragment().is_none()
+            })
+            .ok_or_else(|| {
+                Error::unavailable("Silicon Accounts did not publish a usable sign-in page.")
+            })
     }
     fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
         let mut locks = self.locks.lock().unwrap();
@@ -197,17 +232,27 @@ impl Auth {
             .map_err(storage)?;
         serde_json::from_slice(&data).map_err(storage)
     }
-    fn session(&self, id: &str) -> Result<Session> {
-        let bytes: Option<Vec<u8>> = self
-            .db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT payload FROM account_sessions WHERE id=? AND revoked=0",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
+    // Each sign-in belongs to the Accounts that issued it. Its refresh token goes nowhere else:
+    // after an address change it waits, unused, until that Accounts is configured again.
+    async fn session(&self, db: impl PgExecutor<'_>, id: &str) -> Result<Session> {
+        self.stored_session(
+            db,
+            "SELECT payload FROM account_sessions WHERE id=$1 AND NOT revoked AND accounts=$2",
+            id,
+        )
+        .await
+    }
+    async fn stored_session(
+        &self,
+        db: impl PgExecutor<'_>,
+        sql: &'static str,
+        id: &str,
+    ) -> Result<Session> {
+        let bytes: Option<Vec<u8>> = sqlx::query_scalar(sql)
+            .bind(id)
+            .bind(&self.accounts)
+            .fetch_optional(db)
+            .await
             .map_err(storage)?;
         let s: Session = self.open(id, &bytes.ok_or_else(expired)?)?;
         if s.expires <= now() {
@@ -215,15 +260,13 @@ impl Auth {
         }
         Ok(s)
     }
-    fn save(&self, id: &str, s: &Session) -> Result<()> {
+    async fn save(&self, id: &str, s: &Session) -> Result<()> {
         let bytes = self.seal(id, s)?;
-        self.db
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE account_sessions SET payload=? WHERE id=? AND revoked=0",
-                params![bytes, id],
-            )
+        sqlx::query("UPDATE account_sessions SET payload=$1 WHERE id=$2 AND NOT revoked")
+            .bind(bytes)
+            .bind(id)
+            .execute(self.db.pool())
+            .await
             .map_err(storage)?;
         Ok(())
     }
@@ -260,7 +303,7 @@ impl Auth {
     async fn live(&self, id: &str) -> Result<Session> {
         let lock = self.lock(id);
         let _guard = lock.lock().await;
-        let mut s = self.session(id)?;
+        let mut s = self.session(self.db.pool(), id).await?;
         // Introspection accepts refresh tokens and checks the whole sign-in live.
         // Ting needs identity only; no rotation means a lost refresh response cannot end a session.
         let value = self
@@ -288,9 +331,9 @@ impl Auth {
             && handle != s.id
         {
             s.id = handle.into();
-            self.save(id, &s)?;
+            self.save(id, &s).await?;
         }
-        self.session(id)?;
+        self.session(self.db.pool(), id).await?;
         Ok(s)
     }
     fn principal(id: &str, s: &Session) -> Principal {
@@ -317,15 +360,55 @@ impl Auth {
         let s = self.live(id).await?;
         Ok(Self::principal(id, &s))
     }
-    pub fn check_session_id(&self, id: &str) -> Result<()> {
-        self.session(id).map(|_| ())
+    /// Refuses a sign-in that ended after `authenticate`.
+    pub async fn check_session(&self, tx: &mut PgConnection, p: &Principal) -> Result<()> {
+        Self::same(p, self.session(tx, &p.session).await?)
     }
-    pub fn check_session(&self, p: &Principal) -> Result<()> {
-        let s = self.session(&p.session)?;
+    /// Like `check_session`, and nobody can sign it out before this transaction ends. For changes
+    /// that give the sign-in to a receiver or a hook: signing out then finds and removes them.
+    pub async fn hold_session(&self, tx: &mut PgConnection, p: &Principal) -> Result<()> {
+        let s = self
+            .stored_session(
+                tx,
+                "SELECT payload FROM account_sessions WHERE id=$1 AND NOT revoked AND accounts=$2 FOR SHARE",
+                &p.session,
+            )
+            .await?;
+        Self::same(p, s)
+    }
+    fn same(p: &Principal, s: Session) -> Result<()> {
         if s.uuid != p.id || s.kind != p.kind {
             return Err(expired());
         }
         Ok(())
+    }
+    /// The sign-ins of this list (account, session) that ended.
+    pub async fn ended_sessions(
+        &self,
+        tx: &mut PgConnection,
+        sign_ins: &[(String, String)],
+    ) -> Result<Vec<String>> {
+        let ids: Vec<&str> = sign_ins.iter().map(|(_, id)| id.as_str()).collect();
+        let rows: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT id,payload FROM account_sessions WHERE id=ANY($1) AND NOT revoked AND accounts=$2")
+            .bind(ids)
+            .bind(&self.accounts)
+            .fetch_all(tx)
+            .await
+            .map_err(storage)?;
+        let mut ended = vec![];
+        for (account, id) in sign_ins {
+            let live = match rows.iter().find(|(row, _)| row == id) {
+                Some((_, bytes)) => {
+                    let s: Session = self.open(id, bytes)?;
+                    s.expires > now() && s.uuid == *account
+                }
+                None => false,
+            };
+            if !live {
+                ended.push(id.clone());
+            }
+        }
+        Ok(ended)
     }
     pub fn check_proof(&self, p: &Proof) -> Result<()> {
         if p.expires_at <= now() {
@@ -407,72 +490,62 @@ impl Auth {
         }
         let operation = hash(key.as_bytes());
         let credential_hash = hash(credential.as_bytes());
-        let lock = self.lock("login");
-        let _guard = lock.lock().await;
-        let old: Option<(String, Vec<u8>, String)> = self
-            .db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT credential_hash,response,session FROM account_logins WHERE id=?",
-                [&operation],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        // Accounts exchanges are single-use and do not support idempotent replay. The attempt is
+        // saved first, so a lost upstream response never reuses a code and revokes its family.
+        // Only the copy that saved it asks Accounts; the others wait for its answer.
+        let mut give_up: Option<Instant> = None;
+        loop {
+            // One statement, because another copy may save its answer at any moment. With two, this
+            // login could miss the answer and then find its own credential used.
+            let old: Option<(String, String, Vec<u8>, String)> = sqlx::query_as(
+                "SELECT id,credential_hash,response,session FROM account_logins WHERE id=$1 OR credential_hash=$2 ORDER BY id<>$1 LIMIT 1",
             )
-            .optional()
+            .bind(&operation)
+            .bind(&credential_hash)
+            .fetch_optional(self.db.pool())
+            .await
             .map_err(storage)?;
-        if let Some((previous, bytes, session)) = old {
-            if previous != credential_hash {
-                return Err(Error::new(
-                    409,
-                    "idempotency_conflict",
-                    "This login key was used with another credential.",
-                    "Repeat the original login or use a new key.",
-                ));
+            if let Some((id, previous, bytes, session)) = old {
+                if id != operation {
+                    return Err(expired());
+                }
+                if previous != credential_hash {
+                    return Err(Error::new(
+                        409,
+                        "idempotency_conflict",
+                        "This login key was used with another credential.",
+                        "Repeat the original login or use a new key.",
+                    ));
+                }
+                self.session(self.db.pool(), &session).await?;
+                return Ok((200, self.open(&operation, &bytes)?));
             }
-            self.session(&session)?;
-            return Ok((200, self.open(&operation, &bytes)?));
+            match give_up {
+                None => {
+                    let mine = sqlx::query("INSERT INTO account_exchanges(id,credential_hash) VALUES($1,$2) ON CONFLICT DO NOTHING")
+                        .bind(&operation)
+                        .bind(&credential_hash)
+                        .execute(self.db.pool())
+                        .await
+                        .map_err(storage)?
+                        .rows_affected();
+                    if mine == 1 {
+                        break;
+                    }
+                    give_up = Some(Instant::now() + SAME_LOGIN);
+                }
+                Some(at) if Instant::now() >= at => {
+                    return Err(Error::new(
+                        409,
+                        "login_outcome_unknown",
+                        "The previous Accounts exchange has no saved result.",
+                        "Keep your existing session. Obtain a fresh short-lived token or start a new browser sign-in.",
+                    ));
+                }
+                Some(_) => {}
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let used: bool = self
-            .db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM account_logins WHERE credential_hash=?)",
-                [&credential_hash],
-                |r| r.get(0),
-            )
-            .map_err(storage)?;
-        if used {
-            return Err(expired());
-        }
-        // Accounts exchanges are single-use and do not support idempotent replay.
-        // Save the attempt first so a lost upstream response never reuses a code and revokes its family.
-        let pending: bool = self
-            .db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM account_exchanges WHERE id=? OR credential_hash=?)",
-                params![operation, credential_hash],
-                |r| r.get(0),
-            )
-            .map_err(storage)?;
-        if pending {
-            return Err(Error::new(
-                409,
-                "login_outcome_unknown",
-                "The previous Accounts exchange has no saved result.",
-                "Keep your existing session. Obtain a fresh short-lived token or start a new browser sign-in.",
-            ));
-        }
-        self.db
-            .lock()
-            .unwrap()
-            .execute(
-                "INSERT INTO account_exchanges VALUES(?,?)",
-                params![operation, credential_hash],
-            )
-            .map_err(storage)?;
         let started = now();
         let value = self
             .upstream(
@@ -487,53 +560,56 @@ impl Auth {
         let response = json!({"session_token":token,"expires_at":iso(session.expires),"identity":{"uuid":session.uuid,"id":session.id,"kind":session.kind}});
         let encrypted = self.seal(&id, &session)?;
         let receipt = self.seal(&operation, &response)?;
-        let mut db = self.db.lock().unwrap();
-        let tx = db.transaction().map_err(storage)?;
-        tx.execute(
-            "INSERT INTO account_sessions(id,payload) VALUES(?,?)",
-            params![id, encrypted],
+        let mut tx = self.db.begin().await?;
+        sqlx::query("INSERT INTO account_sessions(id,payload,accounts) VALUES($1,$2,$3)")
+            .bind(&id)
+            .bind(encrypted)
+            .bind(&self.accounts)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        sqlx::query(
+            "INSERT INTO account_logins(id,credential_hash,response,session) VALUES($1,$2,$3,$4)",
         )
+        .bind(&operation)
+        .bind(&credential_hash)
+        .bind(receipt)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
         .map_err(storage)?;
-        tx.execute(
-            "INSERT INTO account_logins VALUES(?,?,?,?)",
-            params![operation, credential_hash, receipt, id],
-        )
-        .map_err(storage)?;
-        tx.commit().map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
         Ok((201, response))
     }
-    pub fn me(&self, p: &Principal) -> Result<Value> {
-        let s = self.session(&p.session)?;
+    pub async fn me(&self, p: &Principal) -> Result<Value> {
+        let s = self.session(self.db.pool(), &p.session).await?;
         Ok(
             json!({"authenticated":true,"uuid":s.uuid,"id":s.id,"kind":s.kind,"expires_at":iso(s.expires)}),
         )
     }
-    pub async fn logout_by_id(&self, id: &str) -> Result<Value> {
-        let lock = self.lock(id);
-        let _guard = lock.lock().await;
-        self.db
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE account_sessions SET revoked=1,revoke_pending=1 WHERE id=?",
-                [id],
-            )
-            .map_err(storage)?;
-        let _ = self.revoke(id).await;
-        Ok(json!({"authenticated":false}))
+    /// Ends a sign-in on all copies. Afterwards `end_session` takes it from hooks and receivers,
+    /// and `revoke` tells Accounts.
+    pub async fn sign_out(&self, id: &str) -> Result<()> {
+        sqlx::query(concat!(
+            "UPDATE account_sessions SET revoked=true,revoke_pending=true,revoke_after=",
+            epoch!(),
+            "+60 WHERE id=$1"
+        ))
+        .bind(id)
+        .execute(self.db.pool())
+        .await
+        .map_err(storage)?;
+        Ok(())
     }
-    async fn revoke(&self, id: &str) -> Result<()> {
-        let bytes: Option<Vec<u8>> = self
-            .db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT payload FROM account_sessions WHERE id=? AND revoke_pending=1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(storage)?;
+    pub async fn revoke(&self, id: &str) -> Result<()> {
+        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT payload FROM account_sessions WHERE id=$1 AND revoke_pending AND accounts=$2",
+        )
+        .bind(id)
+        .bind(&self.accounts)
+        .fetch_optional(self.db.pool())
+        .await
+        .map_err(storage)?;
         if let Some(bytes) = bytes {
             let s: Session = self.open(id, &bytes)?;
             self.upstream(
@@ -541,33 +617,29 @@ impl Auth {
                     .form(&[("token", &s.refresh)]),
             )
             .await?;
-            self.db
-                .lock()
-                .unwrap()
-                .execute(
-                    "UPDATE account_sessions SET revoke_pending=0 WHERE id=?",
-                    [id],
-                )
+            sqlx::query("UPDATE account_sessions SET revoke_pending=false WHERE id=$1")
+                .bind(id)
+                .execute(self.db.pool())
+                .await
                 .map_err(storage)?;
         }
         Ok(())
     }
+    /// Tells Accounts about sign-outs that it has not confirmed. Each one is first moved a minute
+    /// ahead, so that no other copy asks at the same time.
     pub async fn retry_revocations(&self) {
-        let ids: Vec<String> = {
-            let db = self.db.lock().unwrap();
-            let Ok(mut q) =
-                db.prepare("SELECT id FROM account_sessions WHERE revoke_pending=1 LIMIT 100")
-            else {
-                return;
-            };
-            let Ok(rows) = q.query_map([], |r| r.get(0)) else {
-                return;
-            };
-            rows.filter_map(std::result::Result::ok).collect()
-        };
-        for id in ids {
-            let lock = self.lock(&id);
-            let _guard = lock.lock().await;
+        for _ in 0..100 {
+            let next: std::result::Result<Option<String>, _> = sqlx::query_scalar(concat!(
+                "UPDATE account_sessions SET revoke_after=",
+                epoch!(),
+                "+60 WHERE id=(SELECT id FROM account_sessions WHERE revoke_pending AND accounts=$1 AND revoke_after<=",
+                epoch!(),
+                " ORDER BY revoke_after LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
+            ))
+            .bind(&self.accounts)
+            .fetch_optional(self.db.pool())
+            .await;
+            let Ok(Some(id)) = next else { return };
             let _ = self.revoke(&id).await;
         }
     }
@@ -656,7 +728,7 @@ impl Auth {
             )
             .await?;
         let scope = match path {
-            "/v1/tings" => "tings.send",
+            "/v1/tings" | "/v1/tings/batch" => "tings.send",
             "/v1/subscriptions" => "subscriptions.register",
             "/v1/subscriptions/query" => "subscriptions.read",
             "/v1/subscriptions/revoke" => "subscriptions.revoke",

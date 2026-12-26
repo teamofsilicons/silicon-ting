@@ -2,6 +2,8 @@
 
 Last updated: 2026-12-26
 
+> This is the server that runs today, with SQLite. The backend in this branch needs Postgres and runs as [pods](pods/README.md), so do not install it with the files on this page.
+
 Everything that puts the [Ting server](../crates/ting-server/README.md) on its AWS computer: the setup of that computer, the web gateway in front, the installer with rollback, and the backups. People with AWS access run it by hand. A merge to `main` does not deploy the backend.
 
 | File | Does |
@@ -10,7 +12,7 @@ Everything that puts the [Ting server](../crates/ting-server/README.md) on its A
 | `github-release.py` | The normal way to deploy: installs a backend archive that GitHub built |
 | `deploy.py` | The other way: installs a server and a Caddy that you built yourself |
 | `install.sh` | Runs on the server. Takes a snapshot of the databases, switches the version, checks it, and goes back if the check fails |
-| `Caddyfile`, `caddy.service` | The web gateway. It handles HTTPS, passes the API to the server on port 8080 and gets the pages from Vercel |
+| `Caddyfile`, `caddy.service` | The web gateway for the backend's address. It handles HTTPS and passes everything to the server on port 8080. Pages never go through here |
 | `ting-server.service` | Runs the server as the user `ting` and restarts it after a crash |
 | `backup.py`, `ting-backup.*` | The hourly backup |
 
@@ -47,15 +49,35 @@ The deploy script resolves the existing `silicon-ting-production` CloudFormation
 
 ## Accounts migration
 
-Configure `TING_ACCOUNTS_URL=https://accounts.teamofsilicons.com`, `TING_APPS_URL=https://apps.teamofsilicons.com`, the Ting app secret and Accounts webhook secret. Preserve the existing encryption key and storage path. Take a consistent backup before changing the backend. The previous identity system has no trusted immutable mapping to Silicon Accounts UUIDs. Its notification history, receipts and grants remain in `legacy_*` archive tables, while new account data uses UUIDs. Those historical notifications are preserved but not automatically exposed to matching display handles. Rebinding history requires an authoritative identity migration map; ordinary sign-in cannot claim it.
+Configure the Ting app secret and Accounts webhook secret. Addresses need no settings in production, because the defaults are ours; see [Addresses](#addresses). Preserve the existing encryption key and storage path. Take a consistent backup before changing the backend. The previous identity system has no trusted immutable mapping to Silicon Accounts UUIDs. Its notification history, receipts and grants remain in `legacy_*` archive tables, while new account data uses UUIDs. Those historical notifications are preserved but not automatically exposed to matching display handles. Rebinding history requires an authoritative identity migration map; ordinary sign-in cannot claim it.
 
-Register both public backend callback URLs ending in `/v1/session/callback`. Set the webhook to `https://ting.teamofsilicons.com/v1/accounts/webhook`. Deploy the backend before the frontend so both use the same sign-in contract. See [Accounts integration](../udd/accounts.md).
+Register the callback `https://backend.ting.teamofsilicons.com/v1/session/callback`. Set the webhook to `https://backend.ting.teamofsilicons.com/v1/accounts/webhook`. Deploy the backend before the frontend so both use the same sign-in contract. See [Accounts integration](../udd/accounts.md).
+
+## Addresses
+
+| Address | Runs on | Serves |
+| --- | --- | --- |
+| `ting.teamofsilicons.com` | Vercel | Pages, installers and documentation, from `web` |
+| `backend.ting.teamofsilicons.com` | This stack | `/v1` and `/healthz`, and nothing else |
+
+The server chooses each address from its flag, its environment variable, the saved setting (`ting config set`), then the default:
+
+| Flag and saved setting | Environment | Default |
+| --- | --- | --- |
+| `ting-backend-url` | `SILICON_TING_BACKEND_URL` | `https://backend.ting.teamofsilicons.com` |
+| `ting-url` | `SILICON_TING_URL` | `https://ting.teamofsilicons.com` |
+| `accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `https://backend.accounts.teamofsilicons.com` |
+| `apps-backend-url` | `SILICON_APPS_BACKEND_URL` | `https://backend.apps.teamofsilicons.com` |
+
+`TING_PUBLIC_ORIGIN`, `TING_FRONTEND_ORIGIN`, `TING_DOCS_URL`, `TING_ACCOUNTS_URL` and `TING_APPS_URL` are gone. The server refuses to start while one is set, so remove them from the runtime secret before deploying. See [running your own Accounts](../udd/accounts.md#your-own-silicon-accounts).
+
+The site is a Next.js server app. Its Vercel project needs `web` as the Root Directory and the `ting.teamofsilicons.com` domain; it reads `SILICON_TING_BACKEND_URL`, `SILICON_TING_URL`, `SILICON_APPS_URL` and `SILICON_DEVELOPERS_URL` when it runs, all optional.
 
 ## Browser origins
 
 `TING_BROWSER_ORIGINS` lists trusted browser app origins separated by commas. The public and frontend origins remain allowed. Use exact HTTPS origins; loopback HTTP is accepted for local development. Wildcards and URL paths are refused.
 
-The allowlist governs HTTP, WebSocket upgrades and cookie-authenticated mutations. Browser requests use `credentials: "include"`, and sockets connect to the host that issued the Ting cookie. Each account signs in to Ting separately.
+The allowlist governs HTTP, WebSocket upgrades and cookie-authenticated mutations. Browser requests use `credentials: "include"`, and sockets connect to the backend, which issued the Ting cookie. Each account signs in to Ting separately.
 
 ## Backups
 

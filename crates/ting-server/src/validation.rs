@@ -69,8 +69,8 @@ impl<'de> Deserialize<'de> for Strict {
         d.deserialize_any(V)
     }
 }
-pub fn parse(bytes: &[u8], max: usize) -> Result<Value> {
-    if bytes.len() > max {
+pub fn size(bytes: usize, max: usize) -> Result<()> {
+    if bytes > max {
         return Err(Error::new(
             413,
             "payload_too_large",
@@ -78,6 +78,10 @@ pub fn parse(bytes: &[u8], max: usize) -> Result<Value> {
             "Reduce the request size; it was not accepted.",
         ));
     }
+    Ok(())
+}
+pub fn parse(bytes: &[u8], max: usize) -> Result<Value> {
+    size(bytes.len(), max)?;
     let mut d = serde_json::Deserializer::from_slice(bytes);
     let v = Strict::deserialize(&mut d)?.0;
     d.end()?;

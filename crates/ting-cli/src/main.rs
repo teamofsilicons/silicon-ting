@@ -5,6 +5,9 @@ use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
+use ting_client::endpoints::{
+    self, ACCOUNTS_BACKEND, APPS_PAGES, Endpoint, Saved, TING_BACKEND, TING_PAGES,
+};
 use ting_client::*;
 mod service;
 fn a(name: &'static str) -> Arg {
@@ -16,9 +19,24 @@ fn flag(name: &'static str) -> Arg {
 fn arg(name: &'static str) -> Arg {
     Arg::new(name)
 }
+fn address(endpoint: &Endpoint) -> Arg {
+    Arg::new(endpoint.name)
+        .long(endpoint.name)
+        .value_name("URL")
+        .global(true)
+        .help(format!(
+            "Overrides {}, then the saved setting, then {}",
+            endpoint.env, endpoint.default
+        ))
+}
+fn setting() -> Arg {
+    arg("name")
+        .required(true)
+        .value_parser(endpoints::ALL.map(|endpoint| endpoint.name))
+}
 fn command(name: &'static str, about: &'static str) -> Command {
     Command::new(name).about(about).after_help(
-        "Global options: --api-url ORIGIN --json\nSee also: ting docs, ting COMMAND --help",
+        "Global options: --ting-backend-url URL --accounts-backend-url URL --json\nSee also: ting docs, ting COMMAND --help",
     )
 }
 fn group(name: &'static str, about: &'static str) -> Command {
@@ -63,15 +81,16 @@ fn prefs(c: Command) -> Command {
 }
 fn cli() -> Command {
     Command::new("ting").about("Durable notifications for carbons and silicons.").disable_version_flag(true)
- .arg(flag("json").global(true)).arg(a("api-url").global(true)).arg(flag("version").global(true))
+ .arg(flag("json").global(true)).arg(address(&TING_BACKEND)).arg(address(&ACCOUNTS_BACKEND)).arg(flag("version").global(true))
  .after_help("Receive: ting login --token-stdin → ting webhook http://localhost:8080/ting\nSend: ting send --type dm.messageReceived --for si:recipient --key KEY --data '{}' --write-request send.json\nRegister the recipient once with an delegated Accounts token, then send with an app token: ting send --request-file send.json --app-token-stdin\nAll commands support --help. Documentation: ting docs")
  .subcommand(command("accounts","Show Ting Silicon Accounts integration"))
+ .subcommand(group("config","Show or change the addresses Ting uses; ting-server on this account reads them too").subcommand(command("list","Show every address and where it was chosen")).subcommand(command("get","Show one address").arg(setting())).subcommand(command("set","Save an address").arg(setting()).arg(arg("url").required(true))).subcommand(command("unset","Go back to the default address").arg(setting())))
  .subcommand(command("docs","Read bundled documentation offline").arg(a("topic").value_parser(["usage","development"]).default_value("usage")))
  .subcommand(command("login","Sign in with a Silicon Accounts short-lived token").arg(arg("token").conflicts_with_all(["token-stdin","slt"])).arg(a("slt").conflicts_with("token-stdin")).arg(flag("token-stdin")).arg(flag("recover").conflicts_with_all(["token","slt","token-stdin"])).subcommand(command("status","Check this profile's saved session")))
  .subcommand(command("logout","Revoke this profile's session and stop its local forwarding"))
  .subcommand(group("apps","Inspect Silicon Apps applications").subcommand(page(command("list","List visible applications"))))
  .subcommand(group("types","Manage application notification types").subcommand(page(app(command("list","List application types")).mut_arg("app",|a|a.required(true)))).subcommand(app(command("register","Register a notification type")).arg(a("type").required(true)).arg(a("description").required(true)).arg(a("schema").required(true).help("JSON Schema object or boolean, or @path to a JSON file")).arg(flag("app-token-stdin").conflicts_with("app-token-file").help("Register with a types.manage App verification proof from stdin")).arg(a("app-token-file").help("Register with a types.manage App verification proof from a private file"))).subcommand(app(command("update","Update a type description or schema")).arg(a("type").required(true)).arg(a("description")).arg(a("schema"))))
- .subcommand(group("subscriptions","Manage permission to receive from an application").subcommand(proof(app(command("register","Prepare or execute a recipient-approved subscription registration")).arg(a("for")),true)).subcommand(proof(page(app(command("list","List recipient grants or prepare an app query")).arg(a("for"))),false)).subcommand(proof(app(command("revoke","Revoke a grant as recipient or authorized app")).arg(arg("id")),false)).subcommand(command("required-delivery","Inspect or opt in to required automation delivery").arg(arg("id").required(true)).arg(a("enabled").value_parser(["true","false"]))))
+ .subcommand(group("subscriptions","Manage permission to receive from an application").subcommand(proof(app(command("register","Prepare or execute a recipient-approved subscription registration")).arg(a("for")),true)).subcommand(proof(page(app(command("list","List recipient grants or prepare an app query")).arg(a("for"))),false)).subcommand(proof(app(command("revoke","Revoke a grant as recipient or authorized app")).arg(arg("id")),false)).subcommand(command("allow","Switch an app on again that you had switched off").arg(arg("id").required(true))).subcommand(command("required-delivery","Inspect or opt in to required automation delivery").arg(arg("id").required(true)).arg(a("enabled").value_parser(["true","false"]))))
  .subcommand(proof(command("send","Prepare or submit one independently authorized notification").arg(a("type")).arg(a("for")).arg(a("from")).arg(a("session-id")).arg(a("key")).arg(a("data")).arg(a("metadata")).arg(a("delivery").value_parser(["required"])).arg(a("transport").value_parser(["http","websocket"]).default_value("http")),false))
  .subcommand(group("sent","Inspect and update application sent history using a Silicon Accounts app token").subcommand(proof(page(filters(command("list","Prepare or execute a sent query")).arg(a("for"))),false)).subcommand(proof(app(command("get","Prepare or execute a full sent-record query")).arg(arg("id")).arg(a("deliveries-cursor")),false)).subcommands(["mark-read","mark-unread"].map(|name|proof(app(command(name,"Prepare or execute a read-state change for this app's sent tings")).arg(arg("ids").num_args(1..=100)).arg(a("key").help("Unique operation key; use a new key for each new state change")),false))))
  .subcommand(group("inbox","Read durable recipient notification history").subcommand(page(filters(command("list","List one page; reading output does not mark it read")).arg(flag("silent").conflicts_with("all")).arg(flag("all")))).subcommand(command("get","Get a full ting without marking it read").arg(arg("id").required(true))).subcommand(command("mark-read","Mark explicitly viewed tings as read").arg(arg("ids").required(true).num_args(1..=100))))
@@ -120,13 +139,94 @@ fn list_query(m: &ArgMatches, extra: &[(&str, &str)]) -> Vec<(String, String)> {
     }
     q
 }
-fn origin(root: &ArgMatches) -> Result<String> {
-    let raw=s(root,"api-url").map(str::to_owned).or_else(||std::env::var("TING_API_URL").ok()).or_else(||Some(option_env!("TING_API_URL").unwrap_or("https://backend.ting.teamofsilicons.com").to_owned())).ok_or_else(||Error::input("This development build has no published API origin. Supply --api-url or TING_API_URL."))?;
-    api_origin(&raw)
+/// Where a command goes: the Ting backend it calls, and the Silicon Accounts its tokens come from.
+struct Target {
+    ting: String,
+    accounts: String,
+}
+impl Target {
+    fn new(root: &ArgMatches) -> Result<Self> {
+        endpoints::refuse_removed_names()?;
+        let saved = Saved::load()?;
+        let choose = |endpoint: &Endpoint| endpoint.resolve(s(root, endpoint.name), &saved);
+        Ok(Self {
+            ting: choose(&TING_BACKEND)?.url,
+            accounts: choose(&ACCOUNTS_BACKEND)?.url,
+        })
+    }
+    /// Stops an Accounts token before it reaches a Ting backend that uses another Accounts.
+    /// The two defaults are known to belong together, so they need no extra request.
+    async fn check_accounts(&self, client: &Client) -> Result<()> {
+        if self.ting == TING_BACKEND.default && self.accounts == ACCOUNTS_BACKEND.default {
+            return Ok(());
+        }
+        let info = client.json("GET", "/v1/accounts", None, None).await?;
+        match info["accounts_backend_url"].as_str() {
+            Some(used) if used == self.accounts => Ok(()),
+            used => Err(Error::new(
+                "accounts_mismatch",
+                format!(
+                    "The Ting backend {} uses {}, not {}. Your token was not sent.",
+                    self.ting,
+                    used.unwrap_or("an unknown Silicon Accounts"),
+                    self.accounts
+                ),
+                "Set accounts-backend-url to the Accounts that backend uses, or set ting-backend-url to a Ting that runs with yours. See ting config --help.",
+                false,
+            )),
+        }
+    }
+}
+/// This account's private files, with its sign-in limited to the chosen Accounts.
+struct Local {
+    profile: Profile,
+    accounts: String,
+}
+impl std::ops::Deref for Local {
+    type Target = Profile;
+    fn deref(&self) -> &Profile {
+        &self.profile
+    }
+}
+impl Local {
+    fn session(&self, origin: &str) -> Result<Session> {
+        self.profile.session_from(origin, &self.accounts)
+    }
+}
+fn config(root: &ArgMatches, m: &ArgMatches) -> Result<Value> {
+    let (sub, m) = m.subcommand().unwrap();
+    let mut saved = Saved::load()?;
+    let show = |endpoint: &Endpoint, saved: &Saved| -> Result<Value> {
+        let address = endpoint.resolve(s(root, endpoint.name), saved)?;
+        Ok(
+            json!({"name":endpoint.name,"url":address.url,"source":address.source,"environment":endpoint.env,"default":endpoint.default}),
+        )
+    };
+    if sub == "list" {
+        let items = endpoints::ALL
+            .into_iter()
+            .map(|endpoint| show(endpoint, &saved))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(json!({"items":items}));
+    }
+    let endpoint = Endpoint::named(required(m, "name")?)
+        .ok_or_else(|| Error::input("Unknown address name."))?;
+    if sub != "get" {
+        let profile = Profile::current()?;
+        let _lock = profile.lock()?;
+        saved = Saved::load()?;
+        if sub == "set" {
+            saved.set(endpoint, required(m, "url")?)?;
+        } else {
+            saved.unset(endpoint);
+        }
+        profile.save(Saved::FILE, &saved.to_value())?;
+    }
+    show(endpoint, &saved)
 }
 async fn recipient(
     client: &Client,
-    profile: &Profile,
+    profile: &Local,
     method: &str,
     path: &str,
     body: Option<Value>,
@@ -187,11 +287,13 @@ async fn execute_proof(
             ));
         }
         let proof = secret(file_secret)?;
-        let api = origin(root)?;
+        let target = Target::new(root)?;
+        let client = Client::new(&target.ting)?;
+        target.check_accounts(&client).await?;
         if op == ProofOperation::Send && s(m, "transport") == Some("websocket") {
-            return service::ipc_starting(json!({"op":"send","api_url":api,"proof_token":proof,"body":String::from_utf8(p.body).map_err(|_|Error::input("Request must be UTF-8."))?})).await;
+            return service::ipc_starting(json!({"op":"send","api_url":target.ting,"proof_token":proof,"body":String::from_utf8(p.body).map_err(|_|Error::input("Request must be UTF-8."))?})).await;
         }
-        let mut result = p.execute(&Client::new(&api)?, &proof).await?;
+        let mut result = p.execute(&client, &proof).await?;
         if op == ProofOperation::SentList
             && let Some(items) = result["items"].as_array_mut()
         {
@@ -251,7 +353,7 @@ async fn execute_proof(
     Prepared::new(op, serde_json::to_vec(&v).unwrap())?.write(Path::new(out))
 }
 async fn daemon(
-    profile: &Profile,
+    profile: &Local,
     api: &str,
     op: &str,
     mut args: Value,
@@ -286,9 +388,15 @@ async fn run(root: &ArgMatches) -> Result<Value> {
             json!({"topic":topic,"content":if topic=="usage"{include_str!("../docs/cli.md")}else{include_str!("../docs/api.md")} }),
         );
     }
+    if name == "config" {
+        return config(root, m);
+    }
     if name == "accounts" {
+        let target = Target::new(root)?;
+        let saved = Saved::load()?;
+        let page = |endpoint: &Endpoint| endpoint.resolve(None, &saved).map(|address| address.url);
         return Ok(
-            json!({"app_id":"ting","accounts_url":"https://accounts.teamofsilicons.com","apps_url":"https://apps.teamofsilicons.com","api_version":"v1","repository_url":option_env!("TING_REPOSITORY_URL").unwrap_or("https://github.com/teamofsilicons/silicon-ting"),"docs_url":option_env!("TING_DOCS_URL").unwrap_or("https://ting.teamofsilicons.com/docs"),"rust_package":option_env!("TING_RUST_PACKAGE").unwrap_or("silicon-ting-client")}),
+            json!({"app_id":"ting","ting_backend_url":target.ting,"accounts_backend_url":target.accounts,"apps_url":page(&APPS_PAGES)?,"api_version":"v1","repository_url":option_env!("TING_REPOSITORY_URL").unwrap_or("https://github.com/teamofsilicons/silicon-ting"),"docs_url":format!("{}/docs",page(&TING_PAGES)?),"rust_package":option_env!("TING_RUST_PACKAGE").unwrap_or("silicon-ting-client")}),
         );
     }
     if name == "daemon" && m.subcommand_name() == Some("start") {
@@ -338,8 +446,13 @@ async fn run(root: &ArgMatches) -> Result<Value> {
             .await;
         }
     }
-    let api = origin(root)?;
+    let target = Target::new(root)?;
+    let api = target.ting.clone();
     let client = Client::new(&api)?;
+    let profile = Local {
+        profile,
+        accounts: target.accounts.clone(),
+    };
     if name == "login" {
         if m.subcommand_name() == Some("status") {
             let sess = match profile.session(&api) {
@@ -389,18 +502,22 @@ async fn run(root: &ArgMatches) -> Result<Value> {
             .as_secs();
         let attempt = match previous {
             Some(a) => {
-                if a["api_url"] != api || a["slt"] != slt {
+                let accounts = a["accounts_backend_url"]
+                    .as_str()
+                    .unwrap_or(ACCOUNTS_BACKEND.default);
+                if a["api_url"] != api || accounts != target.accounts || a["slt"] != slt {
                     return Err(Error::new(
                         "login_attempt_pending",
                         "The previous login attempt has an uncertain outcome.",
-                        "Use login --recover with the original API. A new login cannot cancel the earlier attempt.",
+                        "Use login --recover with the original Ting and Accounts addresses. A new login cannot cancel the earlier attempt.",
                         false,
                     ));
                 }
                 a
             }
             None => {
-                let a = json!({"api_url":api,"slt":slt,"key":uuid::Uuid::new_v4().to_string(),"created":now});
+                target.check_accounts(&client).await?;
+                let a = json!({"api_url":api,"accounts_backend_url":target.accounts,"slt":slt,"key":uuid::Uuid::new_v4().to_string(),"created":now});
                 profile.save("login-attempt.json", &a)?;
                 a
             }
@@ -432,6 +549,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         };
         let sess = Session {
             api_url: api,
+            accounts_backend_url: target.accounts,
             id: v["identity"]["id"]
                 .as_str()
                 .ok_or_else(Error::network)?
@@ -552,6 +670,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
             }
             if sub == "register" && (b(m, "app-token-stdin") || s(m, "app-token-file").is_some()) {
                 let proof = secret(s(m, "app-token-file"))?;
+                target.check_accounts(&client).await?;
                 return client.json("POST", &path, Some(body), Some(&proof)).await;
             }
             recipient(
@@ -648,6 +767,15 @@ async fn run(root: &ArgMatches) -> Result<Value> {
                         segment(required(m, "id")?)
                     ),
                     enabled.map(|value| json!({"enabled": value == "true"})),
+                )
+                .await
+            } else if sub == "allow" {
+                recipient(
+                    &client,
+                    &profile,
+                    "PUT",
+                    &format!("{base}/subscriptions/{}", segment(required(m, "id")?)),
+                    Some(json!({"active": true})),
                 )
                 .await
             } else if sub == "list" {
@@ -906,6 +1034,20 @@ mod tests {
             vec!["ting", "listen", "--anonymous", "--app", "dm"],
             vec![
                 "ting",
+                "config",
+                "set",
+                "accounts-backend-url",
+                "https://backend.accounts.example.com",
+            ],
+            vec![
+                "ting",
+                "login",
+                "--token-stdin",
+                "--accounts-backend-url",
+                "https://backend.accounts.example.com",
+            ],
+            vec![
+                "ting",
                 "send",
                 "--type",
                 "dm.message",
@@ -952,5 +1094,10 @@ mod tests {
         ] {
             assert!(cli().try_get_matches_from(args).is_ok());
         }
+        assert!(
+            cli()
+                .try_get_matches_from(["ting", "config", "set", "api-url", "https://ting.example"])
+                .is_err()
+        );
     }
 }

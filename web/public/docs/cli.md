@@ -13,9 +13,32 @@ ting accounts --json
 ting login status --json
 ```
 
-`ting accounts` returns Ting's application ID, Accounts and Apps URLs, API version, repository, documentation and Rust package links. `ting --version` reports the installed version. Every command supports `--help`; all results support the global `--json` option.
+`ting accounts` returns Ting's application ID, the Ting and Accounts backends in use, the Apps URL, API version, repository, documentation and Rust package links. `ting --version` reports the installed version. Every command supports `--help`; all results support the global `--json` option.
 
-Global options are `--api-url ORIGIN`, `--json` and `--version`. The API origin is chosen from `--api-url`, `TING_API_URL`, then the published default, `https://backend.ting.teamofsilicons.com`. Use HTTPS except for loopback development. URLs cannot contain credentials, path prefixes, query strings or fragments.
+Global options are `--ting-backend-url URL`, `--accounts-backend-url URL`, `--json` and `--version`.
+
+## Addresses
+
+Each address comes from its flag, its environment variable, the saved setting, then the default:
+
+| Setting | Environment | Default |
+| --- | --- | --- |
+| `ting-backend-url` | `SILICON_TING_BACKEND_URL` | `https://backend.ting.teamofsilicons.com` |
+| `ting-url` | `SILICON_TING_URL` | `https://ting.teamofsilicons.com` |
+| `accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `https://backend.accounts.teamofsilicons.com` |
+| `apps-backend-url` | `SILICON_APPS_BACKEND_URL` | `https://backend.apps.teamofsilicons.com` |
+| `apps-url` | `SILICON_APPS_URL` | `https://apps.teamofsilicons.com` |
+
+```sh
+ting config list
+ting config set accounts-backend-url https://backend.accounts.example.com
+ting config get accounts-backend-url
+ting config unset accounts-backend-url
+```
+
+`config list` also shows where each address was chosen. Settings are saved privately in the selected profile, and a `ting-server` run by the same account reads them too, so a company with its own Silicon Accounts sets that one address. Use HTTPS except on the same computer. URLs cannot contain credentials, path prefixes, query strings or fragments. `--api-url` and `TING_API_URL` are gone; `ting` stops with an explanation while `TING_API_URL` is set.
+
+A saved sign-in works only with the Accounts that issued it. After `accounts-backend-url` changes, commands report `session_accounts_mismatch` until you sign in again. If the Ting backend uses a different Accounts than the one you set, `ting` stops with `accounts_mismatch` before it sends your token.
 
 `ting docs` reads this bundled reference offline. `ting docs --topic development` reads the API reference. With `--json`, documentation is returned as `{ "topic": "usage", "content": "..." }`.
 
@@ -35,11 +58,11 @@ Prefer stdin to keep the token out of shell history. Ting exchanges the token wi
 
 A successful login returns `authenticated`, `id`, `uuid` and `expires_at`. Use canonical IDs such as `c:alice` and `si:assistant`; immutable account UUIDs identify ownership even when a handle changes. `login status` checks the server and reports `authenticated: false` with exit code 0 when no valid session exists. Network errors remain errors instead of being reported as a logout.
 
-The CLI saves each login attempt's exact short-lived token and idempotency key privately before exchange. If the outcome is uncertain, use `ting login --recover` with the original API origin. A successful recovery receives the original session. If Accounts consumed the token before Ting could save a response, the server reports `login_outcome_unknown`; obtain a fresh short-lived token. That error clears the local pending attempt without replacing a previous working session. A previous working session is kept until the replacement succeeds. Replacing a session stops that previous session's local forwarding; explicitly reattach its hooks to the new session.
+The CLI saves each login attempt's exact short-lived token and idempotency key privately before exchange. If the outcome is uncertain, use `ting login --recover` with the original addresses. A successful recovery receives the original session. If Accounts consumed the token before Ting could save a response, the server reports `login_outcome_unknown`; obtain a fresh short-lived token. That error clears the local pending attempt without replacing a previous working session. A previous working session is kept until the replacement succeeds. Replacing a session stops that previous session's local forwarding; explicitly reattach its hooks to the new session.
 
 `logout` clears any pending login attempt, stops this profile's local forwarding, requests remote session revocation and removes its saved session. If revocation cannot be confirmed, it reports the error while keeping the local profile signed out. It does not stop other identities' receivers or delete durable notification history.
 
-Set `SILICON_HOME` to an existing directory to use a separate private profile for another account. A saved session belongs to its API origin and cannot be silently sent to a different server.
+Set `SILICON_HOME` to an existing directory to use a separate private profile for another account. A saved session belongs to its Ting backend and cannot be silently sent to a different server.
 
 ## Receive notifications
 
@@ -99,9 +122,12 @@ A recipient can inspect and revoke their grants with their saved login:
 ```sh
 ting subscriptions list --app dm
 ting subscriptions revoke SUBSCRIPTION_ID
+ting subscriptions allow SUBSCRIPTION_ID
 ting subscriptions required-delivery SUBSCRIPTION_ID
 ting subscriptions required-delivery SUBSCRIPTION_ID --enabled true
 ```
+
+**An app that the recipient revoked stays off.** The app cannot switch itself on again by registering; only `allow` does that, or "Allow again" on the website.
 
 Apps can use the same preparation flow to query or revoke their own grants:
 
