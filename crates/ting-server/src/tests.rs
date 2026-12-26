@@ -1,5 +1,8 @@
 use super::*;
-use crate::testing::TestDatabase;
+use crate::{
+    testing::TestDatabase,
+    upstream_tests::{Script, play},
+};
 use std::sync::atomic::AtomicUsize;
 use ting_client::{
     Client,
@@ -36,6 +39,8 @@ pub struct Server {
     accounts: tokio::task::JoinHandle<()>,
     /// How often Accounts was asked to exchange a login token.
     pub logins: Arc<AtomicUsize>,
+    /// Lets Accounts break a connection or refuse.
+    pub script: Arc<Script>,
     pub database: TestDatabase,
 }
 impl std::ops::Deref for Server {
@@ -59,11 +64,12 @@ impl Server {
     pub async fn start() -> Self {
         Self::start_with(|_| {}).await
     }
-    async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
+    pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let accounts = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let accounts_url = format!("http://{}", accounts.local_addr().unwrap());
         let logins = Arc::new(AtomicUsize::new(0));
         let counted = logins.clone();
+        let script = Arc::new(Script::default());
         let accounts_router = Router::new().route("/.well-known/openid-configuration", get(|| async {
             Json(json!({"issuer": "https://accounts.company.test",
                 "authorization_endpoint": "https://accounts.company.test/authorize?tenant=one"}))
@@ -94,7 +100,10 @@ impl Server {
                 "token_type": "refresh_token", "exp": store::now() + 3600, "id": "c:alice"}))
         }))
         .route("/v1/accounts/{id}", get(|Path(id): Path<String>| async move { Json(account(&id)) }))
-        .route("/v1/accounts/by-id/{id}", get(|Path(id): Path<String>| async move { Json(account(&id)) }));
+        .route("/v1/accounts/by-id/{id}", get(|Path(id): Path<String>| async move { Json(account(&id)) }))
+        // Also stands in for Silicon Apps, when a test sets its address to this one.
+        .route("/v1/apps", get(|| async { Json(json!({"items": [], "total": 0})) }))
+        .layer(middleware::from_fn_with_state(script.clone(), play));
         let accounts_task =
             tokio::spawn(async move { axum::serve(accounts, accounts_router).await.unwrap() });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -128,6 +137,7 @@ impl Server {
             node: Node::start(app, listener),
             accounts: accounts_task,
             logins,
+            script,
             database,
         }
     }
