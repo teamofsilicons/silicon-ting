@@ -2,16 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BellOff, ChevronRight, ExternalLink, Inbox as InboxIcon, RefreshCw, ShieldCheck } from 'lucide-react';
-import { Avatar } from '@/components/silicon-ui/avatar/avatar';
-import { Badge } from '@/components/silicon-ui/badge/badge';
-import { Button } from '@/components/silicon-ui/button/button';
-import { CopyButton } from '@/components/silicon-ui/copy-button/copy-button';
-import { Drawer, DrawerContent } from '@/components/silicon-ui/drawer/drawer';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
-import { JsonViewer } from '@/components/silicon-ui/json-viewer/json-viewer';
-import { SearchField } from '@/components/silicon-ui/search-field/search-field';
-import SegmentedControl from '@/components/silicon-ui/segmented-control/segmented-control';
-import { Select } from '@/components/silicon-ui/select/select';
+import { Avatar } from '@teamofsilicons/silicon-ui/avatar';
+import { Badge } from '@teamofsilicons/silicon-ui/badge';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import { CopyButton } from '@teamofsilicons/silicon-ui/copy-button';
+import { Drawer, DrawerContent } from '@teamofsilicons/silicon-ui/drawer';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
+import { JsonViewer } from '@teamofsilicons/silicon-ui/json-viewer';
+import { SearchField } from '@teamofsilicons/silicon-ui/search-field';
+import SegmentedControl from '@teamofsilicons/silicon-ui/segmented-control';
+import { Select } from '@teamofsilicons/silicon-ui/select';
 import { api, type Identity, type Subscription, type Ting } from '@/lib/api';
 import { routes } from '@/lib/routes';
 import { useList } from '@/lib/use-list';

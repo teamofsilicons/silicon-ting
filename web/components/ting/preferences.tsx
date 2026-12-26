@@ -2,12 +2,12 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, BellOff, Check, Clock, SlidersHorizontal } from 'lucide-react';
-import { Badge } from '@/components/silicon-ui/badge/badge';
-import { Button } from '@/components/silicon-ui/button/button';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
-import { Input } from '@/components/silicon-ui/input/input';
-import { Select } from '@/components/silicon-ui/select/select';
-import { Switch } from '@/components/silicon-ui/switch/switch';
+import { Badge } from '@teamofsilicons/silicon-ui/badge';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
+import { Input } from '@teamofsilicons/silicon-ui/input';
+import { Select } from '@teamofsilicons/silicon-ui/select';
+import { Switch } from '@teamofsilicons/silicon-ui/switch';
 import { api, type DeliveryMode, type Preference, type SilentSchedule, type Subscription } from '@/lib/api';
 import { useList } from '@/lib/use-list';
 import { apiPath, query, typeError } from '@/lib/utils';

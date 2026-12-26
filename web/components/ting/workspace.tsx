@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { useToastStack } from '@/components/silicon-ui/toast-stack/toast-stack';
+import { useToastStack } from '@teamofsilicons/silicon-ui/toast-stack';
 import { api, ApiError, detectedTimezone, sessionChanged, type Identity } from '@/lib/api';
 import { completeAccountsPopup, openAccountsPopup } from '@/lib/accounts-popup';
 import { legacyHashRoute } from '@/lib/routes';

@@ -1,9 +1,9 @@
 'use client';
 
 import { ExternalLink, LogOut } from 'lucide-react';
-import { Badge } from '@/components/silicon-ui/badge/badge';
-import { Button } from '@/components/silicon-ui/button/button';
-import SegmentedControl from '@/components/silicon-ui/segmented-control/segmented-control';
+import { Badge } from '@teamofsilicons/silicon-ui/badge';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import SegmentedControl from '@teamofsilicons/silicon-ui/segmented-control';
 import { PageHeading, Panel, TextLink } from './ui';
 import { useWorkspace, type ThemePreference } from './workspace';
 import styles from './pages.module.css';

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowRight, ExternalLink, Zap } from 'lucide-react';
-import { CodeBlock } from '@/components/silicon-ui/code-block/code-block';
+import { CodeBlock } from './code-block/code-block';
 import { ButtonLink, PageHeading, TextLink } from './ui';
 import styles from './pages.module.css';
 

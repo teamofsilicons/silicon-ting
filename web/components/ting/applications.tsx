@@ -2,14 +2,14 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Bell, Check, ChevronRight, LayoutGrid, Plus, UserRound, Zap } from 'lucide-react';
-import { Avatar } from '@/components/silicon-ui/avatar/avatar';
-import { Badge } from '@/components/silicon-ui/badge/badge';
-import { Button } from '@/components/silicon-ui/button/button';
-import { Dialog, DialogContent } from '@/components/silicon-ui/dialog/dialog';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
-import { Input } from '@/components/silicon-ui/input/input';
-import { JsonViewer } from '@/components/silicon-ui/json-viewer/json-viewer';
-import { Textarea } from '@/components/silicon-ui/textarea/textarea';
+import { Avatar } from '@teamofsilicons/silicon-ui/avatar';
+import { Badge } from '@teamofsilicons/silicon-ui/badge';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import { Dialog, DialogContent } from '@teamofsilicons/silicon-ui/dialog';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
+import { Input } from '@teamofsilicons/silicon-ui/input';
+import { JsonViewer } from '@teamofsilicons/silicon-ui/json-viewer';
+import { Textarea } from '@teamofsilicons/silicon-ui/textarea';
 import { api, type TingApp, type TingType } from '@/lib/api';
 import { routes } from '@/lib/routes';
 import { useList } from '@/lib/use-list';
