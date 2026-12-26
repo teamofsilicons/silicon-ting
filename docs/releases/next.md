@@ -17,6 +17,7 @@ It compares every row and leaves the old files as they are. Keep the same `TING_
 
 - `ting-server migrate` runs once before each new version. The server itself never changes tables.
 - Several copies of the server can share one database. A restart or a crash loses nothing. After a crash, a webhook may get a ting a second time, never not at all; receivers sort that out by its `id`.
+- If the connection to Accounts or Apps breaks before an answer, for example because Accounts restarts, the server asks once more before it answers 503.
 - `/readyz` says whether a copy can work. `/healthz` stays as it is.
 
 ## For apps
