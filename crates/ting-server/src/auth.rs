@@ -495,14 +495,20 @@ impl Auth {
         // Only the copy that saved it asks Accounts; the others wait for its answer.
         let mut give_up: Option<Instant> = None;
         loop {
-            let old: Option<(String, Vec<u8>, String)> = sqlx::query_as(
-                "SELECT credential_hash,response,session FROM account_logins WHERE id=$1",
+            // One statement, because another copy may save its answer at any moment. With two, this
+            // login could miss the answer and then find its own credential used.
+            let old: Option<(String, String, Vec<u8>, String)> = sqlx::query_as(
+                "SELECT id,credential_hash,response,session FROM account_logins WHERE id=$1 OR credential_hash=$2 ORDER BY id<>$1 LIMIT 1",
             )
             .bind(&operation)
+            .bind(&credential_hash)
             .fetch_optional(self.db.pool())
             .await
             .map_err(storage)?;
-            if let Some((previous, bytes, session)) = old {
+            if let Some((id, previous, bytes, session)) = old {
+                if id != operation {
+                    return Err(expired());
+                }
                 if previous != credential_hash {
                     return Err(Error::new(
                         409,
@@ -513,16 +519,6 @@ impl Auth {
                 }
                 self.session(self.db.pool(), &session).await?;
                 return Ok((200, self.open(&operation, &bytes)?));
-            }
-            let used: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM account_logins WHERE credential_hash=$1)",
-            )
-            .bind(&credential_hash)
-            .fetch_one(self.db.pool())
-            .await
-            .map_err(storage)?;
-            if used {
-                return Err(expired());
             }
             match give_up {
                 None => {
