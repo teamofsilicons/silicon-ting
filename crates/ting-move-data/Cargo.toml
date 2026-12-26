@@ -15,10 +15,16 @@ path = "src/main.rs"
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
-clap = { version = "4", features = ["env"] }
+clap = "4"
+futures-util = "0.3"
 hex = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+silicon-ting-client = { path = "../ting-client" } # only for the address of the default Accounts
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "chrono", "tls-rustls-ring-native-roots"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
