@@ -10,12 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@radix-ui/react-dialog": "^1.3.1",
-    "@radix-ui/react-select": "^2.4.1",
-    "@radix-ui/react-switch": "^1.4.1",
-    "@radix-ui/react-tooltip": "^1.4.1",
+    "@teamofsilicons/silicon-ui": "0.10.0",
     "lucide-react": "^1.55.0",
-    "motion": "^14.1.0",
+    "motion": "^13.4.0",
     "next": "^16.5.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"

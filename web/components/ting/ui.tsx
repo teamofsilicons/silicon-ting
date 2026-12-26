@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import type { AnchorHTMLAttributes, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
-import { Alert } from '@/components/silicon-ui/alert/alert';
-import { Button, type ButtonSize, type ButtonVariant } from '@/components/silicon-ui/button/button';
-import buttonStyles from '@/components/silicon-ui/button/button.module.css';
-import { TextShimmer } from '@/components/silicon-ui/text-shimmer/text-shimmer';
+import { Alert } from '@teamofsilicons/silicon-ui/alert';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import { ButtonLink as SiliconButtonLink, type ButtonLinkProps } from '@teamofsilicons/silicon-ui/button-link';
+import { TextShimmer } from '@teamofsilicons/silicon-ui/text-shimmer';
 import { ApiError } from '@/lib/api';
 import type { ListState } from '@/lib/use-list';
 import styles from './ui.module.css';
@@ -30,11 +30,9 @@ export function Loading({ children = 'Getting your signals…' }: { children?: s
 }
 
 /** A link with Silicon UI button styling. Internal paths use client navigation. */
-export function ButtonLink({ href, variant = 'secondary', size = 'md', className, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; variant?: ButtonVariant; size?: ButtonSize }) {
-  const classes = [buttonStyles.button, buttonStyles[variant], buttonStyles[size], className].filter(Boolean).join(' ');
-  const label = <span className={buttonStyles.labelPhase}>{children}</span>;
-  if (/^(https?:)?\/\//.test(href) || /\.(md|sh|ps1)$/.test(href)) return <a href={href} className={classes} {...props}>{label}</a>;
-  return <Link href={href} className={classes} {...props}>{label}</Link>;
+export function ButtonLink({ href, variant = 'secondary', ...props }: Omit<ButtonLinkProps, 'as'>) {
+  const plain = /^(https?:)?\/\//.test(href) || /\.(md|sh|ps1)$/.test(href);
+  return <SiliconButtonLink href={href} variant={variant} as={plain ? undefined : Link} {...props} />;
 }
 
 export function TextLink({ href, children, external }: { href: string; children: ReactNode; external?: boolean }) {

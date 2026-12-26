@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { SiliconProvider, type SiliconLinkProps } from '@/components/silicon-ui/lib/silicon-provider';
-import { ToastStack, ToastStackProvider } from '@/components/silicon-ui/toast-stack/toast-stack';
+import { SiliconProvider, type SiliconLinkProps } from '@teamofsilicons/silicon-ui/provider';
+import { ToastStack, ToastStackProvider } from '@teamofsilicons/silicon-ui/toast-stack';
 import { AppShell } from './shell';
 import { WorkspaceProvider } from './workspace';
 

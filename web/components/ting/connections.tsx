@@ -2,16 +2,16 @@
 
 import { useState } from 'react';
 import { Link2, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
-import { Avatar } from '@/components/silicon-ui/avatar/avatar';
-import { Badge } from '@/components/silicon-ui/badge/badge';
-import { Button } from '@/components/silicon-ui/button/button';
-import { CodeBlock } from '@/components/silicon-ui/code-block/code-block';
-import { Dialog, DialogClose, DialogContent } from '@/components/silicon-ui/dialog/dialog';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
-import { Switch } from '@/components/silicon-ui/switch/switch';
+import { Avatar } from '@teamofsilicons/silicon-ui/avatar';
+import { Badge } from '@teamofsilicons/silicon-ui/badge';
+import { Button } from '@teamofsilicons/silicon-ui/button';
+import { Dialog, DialogClose, DialogContent } from '@teamofsilicons/silicon-ui/dialog';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
+import { Switch } from '@teamofsilicons/silicon-ui/switch';
 import { api, type Hook, type ReceiverSession, type Subscription } from '@/lib/api';
 import { useList } from '@/lib/use-list';
 import { apiPath, enc } from '@/lib/utils';
+import { CodeBlock } from './code-block/code-block';
 import { Footnote, ListStatus, More, PageHeading, Panel } from './ui';
 import { RequireAccount } from './welcome';
 import { useWorkspace } from './workspace';

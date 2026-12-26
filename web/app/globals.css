@@ -1,4 +1,7 @@
 :root {
+  /* Ting's own fonts, in place of Silicon UI's. */
+  --font-display: var(--font-geist, "Geist Variable"), sans-serif;
+  --font-body: var(--font-inter, "Inter Variable"), sans-serif;
   --mono: var(--font-plex-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --serif: var(--font-serif), Georgia, serif;
 }

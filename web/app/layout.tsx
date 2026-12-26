@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { DM_Serif_Display, Geist, IBM_Plex_Mono, Inter } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { Providers } from '@/components/ting/providers';
-import '@/components/silicon-ui/foundation.css';
+import '@teamofsilicons/silicon-ui/styles.css';
 import './globals.css';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-geist' });

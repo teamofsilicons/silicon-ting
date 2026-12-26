@@ -4,11 +4,17 @@ Last updated: 2026-12-26
 
 The website at `ting.teamofsilicons.com`: the inbox, apps, preferences, connections, settings and documentation. People use it in a browser. It has no server code of its own, and all data comes from the [Ting server](../crates/ting-server/README.md).
 
-Next.js (App Router) and TypeScript, built from [Silicon UI](https://ui.teamofsilicons.com) components. Silicon UI ships as plain source through the shadcn CLI: the components, their CSS modules and the design tokens live in `components/silicon-ui/` (MIT; see `components/silicon-ui/LICENSE`). Add another component with:
+Next.js (App Router) and TypeScript, built from [Silicon UI](https://ui.teamofsilicons.com) components. They come from the npm package `@teamofsilicons/silicon-ui`, and each one has its own import path, such as `@teamofsilicons/silicon-ui/button`. `app/layout.tsx` loads the package's design tokens (`styles.css`) first and `app/globals.css` after them, which sets Ting's own fonts.
+
+`package.json` names one exact version of Silicon UI. To update it, read its [changelog](https://github.com/teamofsilicons/silicon-ui/blob/main/CHANGELOG.md), then run:
 
 ```sh
-npx shadcn@latest add @silicon-ui/<name>
+npm install --save-exact @teamofsilicons/silicon-ui@<version>
 ```
+
+Keep `motion` in `package.json` on the range that the package asks for, so that only one copy is installed.
+
+One component is still a copy: `components/ting/code-block/` (MIT; see the `LICENSE` in that folder). The package's Code block colours a URL in a shell command as a comment. Delete the folder and use the package's Code block once it has the fix.
 
 Ting's own screens live in `components/ting/`, the routes in `app/`, and the framework-free API client, sign-in popup and helpers in `lib/`.
 

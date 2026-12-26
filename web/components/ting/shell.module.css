@@ -1,6 +1,6 @@
 .shell { min-height: 100vh; }
 
-.sidebar { position: fixed; inset: 0 auto 0 0; z-index: 20; display: flex; width: 248px; flex-direction: column; gap: var(--space-tight); padding: var(--space-block) var(--space-inset) var(--space-section); overflow-y: auto; border-right: 1px solid var(--border-subtle); background: var(--surface-muted); }
+.sidebar { position: fixed; inset: 0 auto 0 0; z-index: var(--layer-sticky); display: flex; width: 248px; flex-direction: column; gap: var(--space-tight); padding: var(--space-block) var(--space-inset) var(--space-section); overflow-y: auto; border-right: 1px solid var(--border-subtle); background: var(--surface-muted); }
 
 .brand { display: inline-flex; width: fit-content; align-items: center; gap: var(--space-group); margin: 0 0 var(--space-section) var(--space-related); color: var(--foreground); font-family: var(--font-display); font-size: 2rem; font-weight: 650; letter-spacing: -.07em; line-height: 1; text-decoration: none; }
 .brandMark { display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: var(--radius-control); corner-shape: var(--corner-shape); background: var(--silicon-gradient); color: var(--silicon-gradient-foreground); font-size: 2.1rem; letter-spacing: -.12em; }
@@ -26,7 +26,7 @@
 .note > span { color: var(--text-muted); }
 
 .main { display: flex; min-height: 100vh; flex-direction: column; margin-left: 248px; }
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: var(--space-inset); padding: 0 var(--space-page); border-bottom: 1px solid var(--border-subtle); background: color-mix(in oklab, var(--background) 86%, transparent); backdrop-filter: blur(12px); }
+.topbar { position: sticky; top: 0; z-index: var(--layer-raised); display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: var(--space-inset); padding: 0 var(--space-page); border-bottom: 1px solid var(--border-subtle); background: color-mix(in oklab, var(--background) 86%, transparent); backdrop-filter: blur(12px); }
 .topbarLeft, .topbarRight { display: flex; min-width: 0; align-items: center; gap: var(--space-inset); }
 .menuButton { display: none; }
 .liveDot { corner-shape: round; display: block; width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
@@ -42,7 +42,8 @@
 .dialogStack { display: flex; flex-direction: column; gap: var(--space-inset); }
 .dialogText { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6; }
 
-.mobileNav { width: min(300px, 86vw); }
+/* A doubled class wins over the Silicon UI component's own rule whichever stylesheet loads first. */
+.mobileNav.mobileNav { width: min(300px, 86vw); }
 .mobileNavInner { display: flex; min-height: 100%; flex-direction: column; gap: var(--space-tight); }
 .mobileNavInner .brand { display: none; }
 
@@ -56,6 +57,6 @@
 }
 
 @media (max-width: 560px) {
-  .liveStatus { display: none; }
+  .liveStatus.liveStatus { display: none; }
   .footer { flex-direction: column; align-items: flex-start; }
 }

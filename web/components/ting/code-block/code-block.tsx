@@ -3,9 +3,12 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, FileCode2 } from "lucide-react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import { motionTokens } from "../lib/motion-tokens";
-import { CopyButton } from "../copy-button/copy-button";
+import { motionTokens } from "@teamofsilicons/silicon-ui/motion-tokens";
+import { CopyButton } from "@teamofsilicons/silicon-ui/copy-button";
 import styles from "./code-block.module.css";
+
+// A copy of Silicon UI's Code block (MIT, see LICENSE) with one fix in tokenKind: a URL in a shell command is not a comment.
+// Use @teamofsilicons/silicon-ui/code-block and delete this folder once the package has the fix.
 
 export interface CodeBlockProps {
   /** Source shown in the block and copied by the action. */

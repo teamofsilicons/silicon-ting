@@ -2,8 +2,8 @@
 
 import type { ReactNode } from 'react';
 import { ArrowRight, Bell, ChevronRight, Inbox, LayoutGrid, ShieldCheck, SlidersHorizontal, Terminal, Zap } from 'lucide-react';
-import { Card } from '@/components/silicon-ui/card/card';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
+import { Card } from '@teamofsilicons/silicon-ui/card';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
 import { routes, type Page } from '@/lib/routes';
 import { LoginButtons } from './shell';
 import { ButtonLink, Loading, TextLink } from './ui';

@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowRight, Compass } from 'lucide-react';
-import { EmptyState } from '@/components/silicon-ui/empty-state/empty-state';
+import { EmptyState } from '@teamofsilicons/silicon-ui/empty-state';
 import { ButtonLink } from './ui';
 
 export function NotFound() {
