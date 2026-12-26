@@ -141,6 +141,10 @@ copy 2
 step two_copies again
 step two_copies expired
 [ "$(sql "SELECT count(*) FROM tings WHERE id LIKE 'msg_old%'")" = 0 ] || { echo "FAILED: expired tings are still stored"; exit 1; }
+# The two that were killed above are still listed. The new ones remove them after 15 seconds without a sign of life.
+for _ in $(seq 60); do listed=$(sql "SELECT count(*) FROM copies"); [ "$listed" = 2 ] && break; sleep 0.5; done
+[ "$listed" = 2 ] || { echo "FAILED: $listed copies are listed, but 2 run"; exit 1; }
+echo "  ok    killed copies are taken off the list by the others"
 for c in 1 2; do docker kill -s TERM "$n-$c" > /dev/null; ended $c 25; done
 [ "$(sql "SELECT count(*) FROM copies")" = 0 ] || { echo "FAILED: a stopped copy left its row"; exit 1; }
 fi

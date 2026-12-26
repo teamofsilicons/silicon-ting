@@ -52,24 +52,32 @@ def fill():
     check(live.ask("subscribe", session_token=ada, webhook_ids=[])["op"] == "subscribed", "sign in on the connection")
     hook = want(call("POST", "/v1/webhooks", {"receiver_id": live.id}, ada, 1, {"Idempotency-Key": key()}), 201)["id"]
     check(live.ask("subscribe", session_token=ada, webhook_ids=[hook])["op"] == "subscribed", "attach the webhook")
-    first = want(send("c:ada", TEXT, metadata={"m": 1}, **{"from": "c:ben"}), 202)["id"]
-    live.wait(lambda e: e["op"] == "tings" and e.get("webhook_id") == hook and e["tings"][0]["id"] == first)
-    answer = live.ask("ack", webhook_id=hook, message_ids=[first], kind="delivery")
-    check(answer["op"] != "error", "confirm the first ting", answer)
+
+    def confirmed(ting, *kinds):
+        mid = want(ting, 202)["id"]
+        live.wait(lambda e: e["op"] == "tings" and e.get("webhook_id") == hook and mid in [t["id"] for t in e["tings"]])
+        for kind in kinds:
+            answer = live.ask("ack", webhook_id=hook, message_ids=[mid], kind=kind)
+            check(answer["op"] != "error", f"confirm a ting ({kind})", answer)
+        return mid
+
+    finished = confirmed(send("c:ada", TEXT, metadata={"m": 1}, **{"from": "c:ben"}), "delivery", "read")
+    # A webhook's ting is open until its receiver says "read". What the person read in the inbox doesn't count.
+    waiting = [confirmed(send("c:ada", {"text": "only delivered"}), "delivery")]
     live.close()
     time.sleep(1)
 
-    waiting = [want(send("c:ada", {"text": f"waiting {n}"}), 202)["id"] for n in range(120)]
+    waiting += [want(send("c:ada", {"text": f"waiting {n}"}), 202)["id"] for n in range(120)]
     k = key()
     answer = want(send("c:ada", {"text": "with a key"}, k=k), 202).body
     waiting.append(answer["id"])
     for person in ("c:ben", "si:scout"):
         for n in range(3):
             want(send(person, {"text": f"{n}"}), 202)
-    want(call("POST", "/v1/inbox/read", {"message_ids": [waiting[0]]}, ada), 200)
+    want(call("POST", "/v1/inbox/read", {"message_ids": [waiting[1]]}, ada), 200)
     with open(STATE, "w") as f:
-        json.dump({"people": people, "hook": hook, "first": first, "waiting": waiting, "key": k, "answer": answer, "seen": seen(people)}, f)
-    ok("sign-ins, subscriptions, preferences, a schedule, a webhook and 128 tings at the old server")
+        json.dump({"people": people, "hook": hook, "finished": finished, "waiting": waiting, "key": k, "answer": answer, "seen": seen(people)}, f)
+    ok("sign-ins, subscriptions, preferences, a schedule, a webhook and 129 tings at the old server")
 
 
 def the_same(state, alone=False):
@@ -113,7 +121,8 @@ def goes_on():
     new = want(send("c:ada", {"text": "new"}), 202)["id"]
     got = lambda: [t["id"] for t in receiver.order]
     until("the new ting at the webhook", lambda: new in got(), 30)
-    expected = state["waiting"][1:] + [new]  # the first of them was read at the old server
+    expected = state["waiting"] + [new]
+    check(state["finished"] not in got(), "a confirmed ting does not come again")
     check(got() == expected, "the webhook gets what was still waiting, in order, and then the new one", f"{len(got())} of {len(expected)}")
     receiver.stop()
     ok(f"the webhook gets the {len(expected) - 1} tings that were waiting, in order, and then a new one")
