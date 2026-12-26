@@ -104,6 +104,7 @@ def without_sign_in():
     preflight = {"Origin": SITE, "Access-Control-Request-Method": "PUT"}
     answer = case("OPTIONS /v1/{path}", NORMAL, go("OPTIONS", "/v1/preferences", headers=preflight), 204)
     check(answer.headers["Access-Control-Allow-Origin"] == SITE and "PUT" in answer.headers["Access-Control-Allow-Methods"], "browser rules", dict(answer.headers))
+    check("old" in sys.argv or answer.headers["Access-Control-Max-Age"] == "7200", "browsers ask again only after two hours", dict(answer.headers))
     case("OPTIONS /v1/{path}", WRONG, go("OPTIONS", "/v1/preferences", headers={**preflight, "Origin": "https://evil.example"}), 403, "permission_denied")
     want(go("GET", "/v1/me", token=ada, headers={"Origin": "https://evil.example"}), 403, "permission_denied")
     want(go("GET", "/v1/apps/dm/types", headers={"Origin": "https://evil.example"}), 200)

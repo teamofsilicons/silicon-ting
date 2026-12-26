@@ -506,9 +506,10 @@ async fn http(
                     "Content-Type,Authorization,Idempotency-Key,X-Ting-Timezone",
                 ),
             );
-            // The site calls from its own address, so browsers ask before most requests.
+            // The site calls from its own address, so browsers ask before most requests. They
+            // remember the answer for two hours, the longest that Chrome allows.
             r.headers_mut()
-                .insert("Access-Control-Max-Age", HeaderValue::from_static("600"));
+                .insert("Access-Control-Max-Age", HeaderValue::from_static("7200"));
         }
         return Ok(r);
     }
