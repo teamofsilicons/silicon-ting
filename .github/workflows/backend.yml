@@ -3,7 +3,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, staging]
     tags: ['server-*']
 permissions:
   contents: read
@@ -22,11 +22,11 @@ jobs:
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/check.yml@main
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       id-token: write
-      statuses: read
+      statuses: write
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
     secrets:
       aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}
