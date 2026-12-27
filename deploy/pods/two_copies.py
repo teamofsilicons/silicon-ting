@@ -40,31 +40,31 @@ def numbers(tings):
 def shared_records():
     print("1. What one copy saves, the other can read at once", flush=True)
     ada = sign_in("c:ada", 1)
-    want(call("GET", "/v1/me", token=ada, copy=2), 200)
+    want(call("GET", "/me", token=ada, copy=2), 200)
     ok("a sign-in at copy 1 is valid at copy 2")
 
     operation, token = {"Idempotency-Key": key()}, {"slt": slt("c:ben", wait=2)}
-    a, b = together([lambda c=c: call("POST", "/v1/session", token, copy=c, headers=operation) for c in (1, 2)])
+    a, b = together([lambda c=c: call("POST", "/session", token, copy=c, headers=operation) for c in (1, 2)])
     check(sorted([a.status, b.status]) == [200, 201] and a["session_token"] == b["session_token"], "the same sign-in at both copies at once", f"{a}\n{b}")
     ok("the same sign-in at both copies at the same moment gives one session")
 
-    begin = call("GET", "/v1/session/login?next=/inbox", copy=1)
+    begin = call("GET", "/session/login?next=/inbox", copy=1)
     want(begin, 302)
     state = begin.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    done = call("GET", f"/v1/session/callback?state={state}&code={slt('c:cleo')}", copy=2, headers={"Cookie": f"ting_login={state}"})
+    done = call("GET", f"/session/callback?state={state}&code={slt('c:cleo')}", copy=2, headers={"Cookie": f"ting_login={state}"})
     want(done, 303)
     cookie = next(v for k, v in done.headers.items() if k.lower() == "set-cookie" and v.startswith("ting_session=")).split(";")[0]
-    want(call("GET", "/v1/me", copy=1, headers={"Cookie": cookie}), 200)
+    want(call("GET", "/me", copy=1, headers={"Cookie": cookie}), 200)
     ok("a browser sign-in can begin at copy 1 and end at copy 2")
 
     add_type("dm", "dm.messageReceived", copy=1)
-    check(any(t["type"] == "dm.messageReceived" for t in want(call("GET", "/v1/apps/dm/types", copy=2), 200)["items"]), "the type at copy 2")
+    check(any(t["type"] == "dm.messageReceived" for t in want(call("GET", "/apps/dm/types", copy=2), 200)["items"]), "the type at copy 2")
     grant = allow("dm", "c:ada", 1)
     first = want(send("c:ada", {"n": "first"}, copy=2), 202)
     check([t["id"] for t in inbox(ada, 1)] == [first["id"]], "the inbox at copy 1", first)
-    want(call("PUT", "/v1/preferences", {"app_id": "dm", "mode": "blocked"}, ada, 1), 200)
+    want(call("PUT", "/preferences", {"app_id": "dm", "mode": "blocked"}, ada, 1), 200)
     check(want(send("c:ada", copy=2), 202)["status"] == "blocked", "a block set at copy 1 counts at copy 2")
-    want(call("DELETE", "/v1/preferences?app_id=dm", token=ada, copy=2), 200)
+    want(call("DELETE", "/preferences?app_id=dm", token=ada, copy=2), 200)
     ok("types, subscriptions, tings and preferences")
 
     ids = set()
@@ -78,8 +78,8 @@ def shared_records():
     ok("the same key at both copies at the same moment makes one ting and the same answer")
 
     other = sign_in("c:ada", 1)
-    want(call("DELETE", "/v1/session", token=other, copy=2), 200)
-    want(call("GET", "/v1/me", token=other, copy=1), 401)
+    want(call("DELETE", "/session", token=other, copy=2), 200)
+    want(call("GET", "/me", token=other, copy=1), 401)
     ok("a sign-out at copy 2 counts at copy 1")
     keep(ada=ada, grant=grant, first=first["id"])
     return ada
@@ -93,7 +93,7 @@ def live(ada):
     for connection in (here, there):
         answer = connection.ask("register", session_token=ada)
         check(answer["op"] == "registered", "register", answer)
-    sessions = want(call("GET", "/v1/sessions", token=ada, copy=2), 200)["items"]
+    sessions = want(call("GET", "/sessions", token=ada, copy=2), 200)["items"]
     check({here.id, there.id} <= {s.get("session_id") or s.get("id") for s in sessions}, "copy 2 lists the connections of both copies", sessions)
 
     delays = []
@@ -131,14 +131,14 @@ def live(ada):
     until("the closed connection is gone at copy 2", lambda: send(None, copy=2, session_id=guest.id).code == "session_gone", 15)
     ok("a connection without an account is reached through the other copy, and is gone everywhere after it closes")
 
-    want(call("DELETE", f"/v1/webhooks/{receiver.hook}", token=ada, copy=2), 200)
+    want(call("DELETE", f"/webhooks/{receiver.hook}", token=ada, copy=2), 200)
     receiver.live.wait(lambda e: e["op"] == "paused" and receiver.hook in e["webhook_ids"], 10)
     receiver.stop()
     ok("a webhook removed at copy 2 stops at copy 1")
 
     second = sign_in("c:ada", 2)
     leaving = Receiver(second, pick=lambda: 1)
-    want(call("DELETE", "/v1/session", token=second, copy=2), 200)
+    want(call("DELETE", "/session", token=second, copy=2), 200)
     leaving.live.wait(lambda e: e["op"] == "paused" and leaving.hook in e["webhook_ids"], 10)
     mid = want(send("c:ada", copy=2), 202)["id"]
     here.wait(lambda e: e["op"] == "tings" and any(t["id"] == mid for t in e["tings"]))
@@ -156,10 +156,10 @@ def digest():
     print("3. Timed work happens once", flush=True)
     dan = sign_in("c:dan", 1)
     allow("dm", "c:dan", 2)
-    want(call("PUT", "/v1/preferences", {"app_id": "dm", "mode": "silent"}, dan, 1), 200)
+    want(call("PUT", "/preferences", {"app_id": "dm", "mode": "silent"}, dan, 1), 200)
     now = datetime.now(timezone.utc)
     at = (now + timedelta(minutes=1 if now.second < 40 else 2)).strftime("%H:%M")
-    want(call("PUT", "/v1/silent-schedule", {"time": at, "timezone": "UTC"}, dan, 2), 200)
+    want(call("PUT", "/silent-schedule", {"time": at, "timezone": "UTC"}, dan, 2), 200)
     listeners = [Live(1), Live(2)]
     for connection in listeners:
         connection.ask("register", session_token=dan)
@@ -296,14 +296,14 @@ def offline():
     try:
         for copy in (1, 2):
             want(call("GET", "/readyz", copy=copy), 200)
-        answer = want(call("GET", "/v1/me", token=ada), 503)
+        answer = want(call("GET", "/me", token=ada), 503)
         check(answer["error"]["retryable"] is True, "callers may try again", answer)
         want(send("c:ada"), 503)
-        slow = together([lambda c=c: call("GET", "/v1/apps/dm/types", copy=c) for c in (1, 2) * 10])
+        slow = together([lambda c=c: call("GET", "/apps/dm/types", copy=c) for c in (1, 2) * 10])
         check(all(a.status == 200 for a in slow), "what needs no Accounts still works")
     finally:
         stand_in("/_down", "no")
-    want(call("GET", "/v1/me", token=ada), 200)
+    want(call("GET", "/me", token=ada), 200)
     ok("both copies stay ready, say 503 and go on when it is back, and nobody is signed out")
 
 
@@ -316,7 +316,7 @@ def before_restart():
     until("the webhook works", lambda: receiver.order)
     receiver.stop()
     until("the webhook is disconnected", lambda: any(h["id"] == receiver.hook and h["state"] == "disconnected"
-                                                     for h in want(call("GET", "/v1/webhooks", token=ada, copy=2), 200)["items"]), 20)
+                                                     for h in want(call("GET", "/webhooks", token=ada, copy=2), 200)["items"]), 20)
     waiting = [want(send("c:ada", {"n": f"waiting {n}"}, copy=1 + n % 2), 202)["id"] for n in range(150)]
     k = key()
     answer = want(send("c:ada", {"n": "once"}, k=k), 202)
@@ -328,7 +328,7 @@ def again():
     state = kept()
     ada = state["ada"]
     for copy in (1, 2):
-        want(call("GET", "/v1/me", token=ada, copy=copy), 200)
+        want(call("GET", "/me", token=ada, copy=copy), 200)
     check([t["id"] for t in inbox(ada)] == state["inbox"], "the same inbox")
     check(want(send("c:ada", {"n": "once"}, k=state["key"], copy=2), 200).body == state["answer"], "an old key gets its old answer")
     receiver = Receiver(ada, state["hook"], pick=lambda: 2)

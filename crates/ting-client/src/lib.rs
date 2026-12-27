@@ -370,13 +370,13 @@ pub enum ProofOperation {
 impl ProofOperation {
     pub fn path(self) -> &'static str {
         match self {
-            Self::Send => "/v1/tings",
-            Self::SendMany => "/v1/tings/batch",
-            Self::Register => "/v1/subscriptions",
-            Self::Subscriptions => "/v1/subscriptions/query",
-            Self::Revoke => "/v1/subscriptions/revoke",
-            Self::SentList | Self::SentGet => "/v1/sent/query",
-            Self::SentRead => "/v1/sent/read",
+            Self::Send => "/tings",
+            Self::SendMany => "/tings/batch",
+            Self::Register => "/subscriptions",
+            Self::Subscriptions => "/subscriptions/query",
+            Self::Revoke => "/subscriptions/revoke",
+            Self::SentList | Self::SentGet => "/sent/query",
+            Self::SentRead => "/sent/read",
         }
     }
 }
@@ -895,7 +895,7 @@ mod notification_tests {
         });
         Client::new(&origin)
             .unwrap()
-            .json("GET", "/v1/me", None, None)
+            .json("GET", "/me", None, None)
             .await
             .unwrap();
         let request = server.await.unwrap();

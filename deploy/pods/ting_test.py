@@ -122,25 +122,25 @@ def key():
 
 
 def sign_in(user, copy=1, **more):
-    return want(call("POST", "/v1/session", {"slt": slt(user, **more)}, copy=copy, headers={"Idempotency-Key": key()}), 201)["session_token"]
+    return want(call("POST", "/session", {"slt": slt(user, **more)}, copy=copy, headers={"Idempotency-Key": key()}), 201)["session_token"]
 
 
 def allow(app, user, copy=1):
     """The person lets an app notify them, and gets the subscription's id."""
-    answer = call("POST", "/v1/subscriptions", {"app_id": app, "for": user}, app_token(app, "subscriptions.register", user=user), copy)
+    answer = call("POST", "/subscriptions", {"app_id": app, "for": user}, app_token(app, "subscriptions.register", user=user), copy)
     return want(answer, [200, 201])["id"]
 
 
 def add_type(app, name, schema=None, copy=1):
     body = {"type": name, "description": "Made by the test", "schema": schema or {"type": "object"}}
-    return want(call("POST", f"/v1/apps/{app}/types", body, app_token(app, "types.manage"), copy), [200, 201, 409])
+    return want(call("POST", f"/apps/{app}/types", body, app_token(app, "types.manage"), copy), [200, 201, 409])
 
 
 def send(to, data=None, app="dm", kind="dm.messageReceived", copy=1, k=None, timeout=40, token=None, **more):
     body = {"type": kind, "key": k or key(), "data": data or {}, **more}
     if to:
         body["for"] = to
-    return call("POST", "/v1/tings", body, token or app_token(app, "tings.send"), copy, timeout=timeout)
+    return call("POST", "/tings", body, token or app_token(app, "tings.send"), copy, timeout=timeout)
 
 
 def inbox(token, copy=1, alone=False, **filters):
@@ -148,7 +148,7 @@ def inbox(token, copy=1, alone=False, **filters):
     rows, cursor = [], None
     while True:
         query = "&".join(f"{k}={v}" for k, v in {"limit": 100, **filters, **({"cursor": cursor} if cursor else {})}.items())
-        page = want(call("GET", f"/v1/inbox?{query}", token=token, copy=copy), 200)
+        page = want(call("GET", f"/inbox?{query}", token=token, copy=copy), 200)
         rows += page["items"]
         cursor = page.body.get("next_cursor")
         copy = copy if alone else 3 - copy
@@ -167,7 +167,7 @@ def stand_in(path, raw=""):
 class Live:
     """A live connection (WebSocket) to one copy. It answers pings and keeps everything it receives."""
 
-    def __init__(self, copy=1, path="/v1/ws?protocol=v1", headers=None):
+    def __init__(self, copy=1, path="/ws?protocol=v1", headers=None):
         self.copy, self.events, self.news = copy, [], threading.Condition()
         self.closed, self.close_code, self.writing = False, None, threading.Lock()
         self.socket = socket.create_connection((host(copy), 8080), 10)
@@ -303,7 +303,7 @@ class Receiver:
             answer = self.live.ask("subscribe", session_token=self.token, webhook_ids=[])
             check(answer["op"] == "subscribed", "sign in on the connection", answer)
             if self.hook is None:
-                made = call("POST", "/v1/webhooks", {"receiver_id": self.live.id}, self.token, 3 - self.live.copy, {"Idempotency-Key": key()})
+                made = call("POST", "/webhooks", {"receiver_id": self.live.id}, self.token, 3 - self.live.copy, {"Idempotency-Key": key()})
                 self.hook = want(made, 201)["id"]
             self.attached = self.attach()
 

@@ -41,6 +41,6 @@ scale: { min: 1, max: 6, cpu_percent: 70 }   # one is enough; during an update t
 max_request_mb: 2                  # Ting itself refuses more than 1 MiB
 max_request_seconds: 60
 stop_seconds: 30                   # it stops by itself within 25
-live_connections: true             # WebSocket /v1/ws, open for days, a ping every 5 seconds
+live_connections: true             # WebSocket /ws, open for days, a ping every 5 seconds
 jobs: []                           # the server does its timed work itself; several copies never do it twice
 data_today: sqlite

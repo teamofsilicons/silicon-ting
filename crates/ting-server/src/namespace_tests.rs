@@ -273,7 +273,7 @@ async fn call(
     Ok((status, response.json().await?))
 }
 async fn send(client: &reqwest::Client, url: &str, key: &str) -> anyhow::Result<Value> {
-    let (status,result)=call(client,url,reqwest::Method::POST,"/v1/tings","sap_cells",Some(json!({"type":"cells.databaseFailing","for":ACCOUNT,"key":key,"data":{"message":"fixture"}}))).await?;
+    let (status,result)=call(client,url,reqwest::Method::POST,"/tings","sap_cells",Some(json!({"type":"cells.databaseFailing","for":ACCOUNT,"key":key,"data":{"message":"fixture"}}))).await?;
     assert_eq!(status, 202, "{result}");
     Ok(result)
 }
@@ -324,11 +324,11 @@ async fn cli(
 }
 async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
     let fixture = Router::new()
-        .route("/v1/proofs/verify", post(fixture_proof))
-        .route("/v1/oauth/token", post(fixture_token))
-        .route("/v1/oauth/introspect", post(fixture_introspection))
-        .route("/v1/accounts/{account}", get(|| async { Json(account()) }))
-        .route("/v1/apps/{app}/authors", get(fixture_authors));
+        .route("/proofs/verify", post(fixture_proof))
+        .route("/oauth/token", post(fixture_token))
+        .route("/oauth/introspect", post(fixture_introspection))
+        .route("/accounts/{account}", get(|| async { Json(account()) }))
+        .route("/apps/{app}/authors", get(fixture_authors));
     let (upstream, fixture_task) = spawn(fixture).await?;
     let accounts = upstream.clone();
     let db = TestDatabase::new(&aliases()).await;
@@ -351,7 +351,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
     let (url, server) = spawn(router(app.clone())).await?;
     let client = reqwest::Client::new();
     let response = client
-        .post(format!("{url}/v1/session"))
+        .post(format!("{url}/session"))
         .header("Idempotency-Key", "fixture-login-key-0001")
         .json(&json!({"slt":"slt_fixture"}))
         .send()
@@ -365,7 +365,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/apps/silicon-cells/types",
+        "/apps/silicon-cells/types",
         token,
         Some(definition.clone()),
     )
@@ -375,7 +375,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/apps/silicon-cells/types",
+        "/apps/silicon-cells/types",
         "sap_cells",
         Some(definition.clone()),
     )
@@ -385,7 +385,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/apps/silicon-cells/types",
+        "/apps/silicon-cells/types",
         "sap_wrong",
         Some(definition.clone()),
     )
@@ -395,7 +395,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/apps/silicon-cells/types",
+        "/apps/silicon-cells/types",
         token,
         Some(definition.clone()),
     )
@@ -405,7 +405,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/apps/cells/types",
+        "/apps/cells/types",
         token,
         Some(definition),
     )
@@ -415,7 +415,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::PATCH,
-        "/v1/apps/silicon-cells/types/cells.databaseFailing",
+        "/apps/silicon-cells/types/cells.databaseFailing",
         token,
         Some(json!({"description":"Updated by real owner"})),
     )
@@ -425,7 +425,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::PATCH,
-        "/v1/apps/cells/types/cells.databaseFailing",
+        "/apps/cells/types/cells.databaseFailing",
         token,
         Some(json!({"description":"Takeover"})),
     )
@@ -435,7 +435,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::GET,
-        "/v1/apps/silicon-cells/types",
+        "/apps/silicon-cells/types",
         token,
         None,
     )
@@ -446,7 +446,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/subscriptions",
+        "/subscriptions",
         "sap_cells_user",
         Some(json!({"app_id":"cells"})),
     )
@@ -456,7 +456,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/subscriptions",
+        "/subscriptions",
         "sap_cells_user",
         Some(json!({"app_id":"silicon-cells"})),
     )
@@ -469,7 +469,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
             &client,
             &url,
             reqwest::Method::POST,
-            "/v1/tings",
+            "/tings",
             proof,
             Some(json!({"type":"cells.databaseFailing","for":ACCOUNT,"key":"wrong","data":{}})),
         )
@@ -497,7 +497,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
             &client,
             &url,
             reqwest::Method::PUT,
-            "/v1/preferences",
+            "/preferences",
             token,
             Some(preference),
         )
@@ -509,7 +509,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::PUT,
-        "/v1/preferences",
+        "/preferences",
         token,
         Some(json!({"app_id":"cells","type":"cells.databaseFailing","enabled":true})),
     )
@@ -519,7 +519,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::GET,
-        "/v1/preferences?app_id=silicon-cells&type=cells.databaseFailing",
+        "/preferences?app_id=silicon-cells&type=cells.databaseFailing",
         token,
         None,
     )
@@ -530,7 +530,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/sent/query",
+        "/sent/query",
         "sap_cells",
         Some(json!({"app_id":"silicon-cells","type":"cells.databaseFailing"})),
     )
@@ -541,7 +541,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/sent/query",
+        "/sent/query",
         "sap_wrong",
         Some(json!({"app_id":"cells"})),
     )
@@ -552,7 +552,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         &client,
         &url,
         reqwest::Method::POST,
-        "/v1/sent/query",
+        "/sent/query",
         "sap_cells",
         Some(json!({"app_id":"cells"})),
     )

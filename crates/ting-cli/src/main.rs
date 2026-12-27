@@ -160,7 +160,7 @@ impl Target {
         if self.ting == TING_BACKEND.default && self.accounts == ACCOUNTS_BACKEND.default {
             return Ok(());
         }
-        let info = client.json("GET", "/v1/accounts", None, None).await?;
+        let info = client.json("GET", "/accounts", None, None).await?;
         match info["accounts_backend_url"].as_str() {
             Some(used) if used == self.accounts => Ok(()),
             used => Err(Error::new(
@@ -462,7 +462,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
                 }
                 Err(e) => return Err(e),
             };
-            return match client.json("GET", "/v1/me", None, Some(&sess.token)).await {
+            return match client.json("GET", "/me", None, Some(&sess.token)).await {
                 Ok(v) => Ok(v),
                 Err(e)
                     if ["authentication_required", "session_expired"]
@@ -525,7 +525,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         let v = client
             .request(
                 "POST",
-                "/v1/session",
+                "/session",
                 Some(serde_json::to_vec(&json!({"slt":slt})).unwrap()),
                 None,
                 attempt["key"].as_str(),
@@ -592,7 +592,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         .await;
         let cleanup = profile.remove("session.json");
         let remote = client
-            .json("DELETE", "/v1/session", None, Some(&sess.token))
+            .json("DELETE", "/session", None, Some(&sess.token))
             .await;
         cleanup?;
         if let Err(e) = local
@@ -607,7 +607,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         }
         return Ok(json!({"authenticated":false}));
     }
-    let base = "/v1";
+    let base = "";
     match name {
         "apps" => {
             let (_, m) = m.subcommand().unwrap();

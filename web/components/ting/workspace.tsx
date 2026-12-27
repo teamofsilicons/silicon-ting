@@ -73,7 +73,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const boot = useCallback(async () => {
     setBooting(true); setBootError(undefined);
     try {
-      const me = await api<Identity>('/v1/me');
+      const me = await api<Identity>('/me');
       if (!['carbon', 'silicon'].includes(me.kind)) throw new Error('Silicon Accounts returned an unsupported account type.');
       setIdentity(me);
     } catch (error) { if (error instanceof ApiError && error.status === 401) setIdentity(undefined); else setBootError(error); }
@@ -90,8 +90,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const loginCarbon = useCallback(async () => {
     setBusy(true); setActionError(undefined);
     try {
-      if (!await openAccountsPopup(nonce => backendUrl(`/v1/session/login?next=${enc(location.pathname)}&identity_kind=carbon&popup_nonce=${nonce}`))) return;
-      const current = await api<Identity>('/v1/me');
+      if (!await openAccountsPopup(nonce => backendUrl(`/session/login?next=${enc(location.pathname)}&identity_kind=carbon&popup_nonce=${nonce}`))) return;
+      const current = await api<Identity>('/me');
       if (current.kind !== 'carbon') throw new Error('The selected account could not be verified. Please sign in again.');
       await boot(); setLogin({ open: false, silicon: false });
     } catch (error) { setActionError(error); }
@@ -103,7 +103,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       const token = raw.trim();
       if (!loginAttempt.current || loginAttempt.current.token !== token) loginAttempt.current = { token, key: crypto.randomUUID() };
-      await api('/v1/session', 'POST', { slt: token }, { 'Idempotency-Key': loginAttempt.current.key });
+      await api('/session', 'POST', { slt: token }, { 'Idempotency-Key': loginAttempt.current.key });
       loginAttempt.current = undefined;
       await boot(); setLogin({ open: false, silicon: false });
       return true;
@@ -111,7 +111,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     finally { setBusy(false); }
   }, [boot]);
 
-  const signOut = useCallback(() => action(async () => { await api('/v1/session', 'DELETE'); setIdentity(undefined); }, 'Signed out.'), [action]);
+  const signOut = useCallback(() => action(async () => { await api('/session', 'DELETE'); setIdentity(undefined); }, 'Signed out.'), [action]);
   const openLogin = useCallback((silicon = false) => setLogin({ open: true, silicon }), []);
   const closeLogin = useCallback(() => { setLogin({ open: false, silicon: false }); loginAttempt.current = undefined; }, []);
 
@@ -169,7 +169,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const schedule = () => { clearTimeout(retry); setConnection('reconnecting'); retry = setTimeout(connect, watchDelay(attempt++)); };
     function connect() {
       if (stopped) return;
-      const url = backendUrl('/v1/ws?protocol=v1').replace(/^http/, 'ws');
+      const url = backendUrl('/ws?protocol=v1').replace(/^http/, 'ws');
       setConnection('connecting'); socket = new WebSocket(url);
       socket.onmessage = event => {
         let message: { op: string; reason?: string; error?: { code: string; message: string; hint?: string } };

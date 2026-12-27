@@ -22,11 +22,11 @@ The Applications page lists the Silicon Apps catalog. Ting checks the app's auth
 ting types register --type your-app.messageReceived --description 'A new message arrived.' --schema '{"type":"object"}'
 ```
 
-The notification name after the dot is ASCII alphanumeric, with no additional nesting. Every type requires a JSON Schema for its data. `GET /v1/apps/{app-id}/types` publicly exposes definitions, descriptions and schemas. Authors can update the description or schema later.
+The notification name after the dot is ASCII alphanumeric, with no additional nesting. Every type requires a JSON Schema for its data. `GET /apps/{app-id}/types` publicly exposes definitions, descriptions and schemas. Authors can update the description or schema later.
 
 ## Obtain recipient consent
 
-Request a Silicon Accounts user-verification proof for the receiving app `ting` with `subscriptions.register`. Submit the resulting `sap_` proof to `POST /v1/subscriptions` with your `app_id`. The verified user becomes the recipient; application authority alone cannot register another account's subscription.
+Request a Silicon Accounts user-verification proof for the receiving app `ting` with `subscriptions.register`. Submit the resulting `sap_` proof to `POST /subscriptions` with your `app_id`. The verified user becomes the recipient; application authority alone cannot register another account's subscription.
 
 Each proof must identify Ting as the receiving app and include the exact operation scope. Ting verifies validity and expiration with Accounts. Keep proofs private and send them in `Authorization: Bearer`, never in URLs or notification payloads.
 
@@ -44,7 +44,7 @@ Once a recipient has subscribed, obtain an Accounts app-verification proof for `
 }
 ```
 
-Submit that body to `POST /v1/tings` with the proof in the Authorization header. Preserve the exact request and its key after an uncertain response. A retry must not invent a new event key. A recipient can revoke the subscription from Connections.
+Submit that body to `POST /tings` with the proof in the Authorization header. Preserve the exact request and its key after an uncertain response. A retry must not invent a new event key. A recipient can revoke the subscription from Connections.
 
 ## Address active sessions
 

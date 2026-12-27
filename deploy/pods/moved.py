@@ -20,17 +20,17 @@ def seen(people, alone=False):
     for person, token in people.items():
         read = lambda path: want(call("GET", path, token=token), 200)
         everything[person] = {
-            "me": read("/v1/me").body,
+            "me": read("/me").body,
             "inbox": inbox(token, alone=alone),
-            "subscriptions": read("/v1/subscriptions?limit=100")["items"],
-            "preferences": read("/v1/preferences?limit=100")["items"],
-            "schedule": read("/v1/silent-schedule").body,
+            "subscriptions": read("/subscriptions?limit=100")["items"],
+            "preferences": read("/preferences?limit=100")["items"],
+            "schedule": read("/silent-schedule").body,
             "webhooks": [{k: v for k, v in hook.items() if k not in ("state", "status", "receiver_id", "session_id", "updated_at")}
-                         for hook in read("/v1/webhooks?limit=100")["items"]],
+                         for hook in read("/webhooks?limit=100")["items"]],
         }
-    asked = want(call("POST", "/v1/sent/query", {"app_id": "dm", "limit": 100}, app_token("dm", "tings.read")), 200)
+    asked = want(call("POST", "/sent/query", {"app_id": "dm", "limit": 100}, app_token("dm", "tings.read")), 200)
     everything["sent by dm"] = asked["items"]
-    everything["types of dm"] = want(call("GET", "/v1/apps/dm/types"), 200)["items"]
+    everything["types of dm"] = want(call("GET", "/apps/dm/types"), 200)["items"]
     return everything
 
 
@@ -43,14 +43,14 @@ def fill():
     for person in PEOPLE:
         allow("dm", person)
     off = allow("hook", "c:ada")
-    want(call("DELETE", f"/v1/subscriptions/{off}", token=ada), 200)
-    want(call("PUT", "/v1/preferences", {"app_id": "dm", "mode": "silent"}, people["c:ben"]), 200)
-    want(call("PUT", "/v1/preferences", {"from": "c:ben", "mode": "blocked"}, people["si:scout"]), 200)
-    want(call("PUT", "/v1/silent-schedule", {"enabled": True, "time": "07:15", "timezone": "Asia/Kolkata"}, people["c:ben"]), 200)
+    want(call("DELETE", f"/subscriptions/{off}", token=ada), 200)
+    want(call("PUT", "/preferences", {"app_id": "dm", "mode": "silent"}, people["c:ben"]), 200)
+    want(call("PUT", "/preferences", {"from": "c:ben", "mode": "blocked"}, people["si:scout"]), 200)
+    want(call("PUT", "/silent-schedule", {"enabled": True, "time": "07:15", "timezone": "Asia/Kolkata"}, people["c:ben"]), 200)
 
     live = Live(1)
     check(live.ask("subscribe", session_token=ada, webhook_ids=[])["op"] == "subscribed", "sign in on the connection")
-    hook = want(call("POST", "/v1/webhooks", {"receiver_id": live.id}, ada, 1, {"Idempotency-Key": key()}), 201)["id"]
+    hook = want(call("POST", "/webhooks", {"receiver_id": live.id}, ada, 1, {"Idempotency-Key": key()}), 201)["id"]
     check(live.ask("subscribe", session_token=ada, webhook_ids=[hook])["op"] == "subscribed", "attach the webhook")
 
     def confirmed(ting, *kinds):
@@ -74,7 +74,7 @@ def fill():
     for person in ("c:ben", "si:scout"):
         for n in range(3):
             want(send(person, {"text": f"{n}"}), 202)
-    want(call("POST", "/v1/inbox/read", {"message_ids": [waiting[1]]}, ada), 200)
+    want(call("POST", "/inbox/read", {"message_ids": [waiting[1]]}, ada), 200)
     with open(STATE, "w") as f:
         json.dump({"people": people, "hook": hook, "finished": finished, "waiting": waiting, "key": k, "answer": answer, "seen": seen(people)}, f)
     ok("sign-ins, subscriptions, preferences, a schedule, a webhook and 129 tings at the old server")

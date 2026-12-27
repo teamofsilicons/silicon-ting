@@ -40,7 +40,7 @@ fn ids(tings: &[Value]) -> Vec<String> {
 async fn alice(server: &Server) -> String {
     let allowed = server.client.json(
         "POST",
-        "/v1/subscriptions",
+        "/subscriptions",
         Some(json!({"app_id": "demo"})),
         Some("sap_user"),
     );
@@ -51,13 +51,13 @@ async fn to_alice(node: &Node, key: &str) -> Value {
     let body = json!({"type": "demo.finished", "for": ALICE, "key": key, "data": {"task": key}});
     let sent = node
         .client
-        .json("POST", "/v1/tings", Some(body), Some("sap_test"));
+        .json("POST", "/tings", Some(body), Some("sap_test"));
     sent.await.unwrap()
 }
 async fn hook(node: &Node, token: &str, receiver: &str, key: &str) -> String {
     let created = node.client.request(
         "POST",
-        "/v1/webhooks",
+        "/webhooks",
         Some(json!({"receiver_id": receiver}).to_string().into_bytes()),
         Some(token),
         Some(key),
@@ -85,7 +85,7 @@ async fn send_many(first: &Node, second: &Node, name: &str) -> Vec<String> {
         sending.spawn(async move {
             let body =
                 json!({"type": "demo.finished", "for": ALICE, "key": key, "data": {"task": key}});
-            let sent = client.json("POST", "/v1/tings", Some(body), Some("sap_test"));
+            let sent = client.json("POST", "/tings", Some(body), Some("sap_test"));
             let sent = sent.await.unwrap();
             (
                 sent["created_at"].as_str().unwrap().to_owned(),
@@ -185,7 +185,7 @@ async fn one_copy_pauses_receivers_on_another() {
     let detached = hook(&second, &token, &receiver, "detached").await;
     let kept = hook(&second, &token, &receiver, "kept").await;
 
-    let path = format!("/v1/webhooks/{detached}");
+    let path = format!("/webhooks/{detached}");
     let removed = second.client.json("DELETE", &path, None, Some(&token));
     removed.await.unwrap();
     match next(&mut socket).await {
@@ -201,7 +201,7 @@ async fn one_copy_pauses_receivers_on_another() {
 
     let out = second
         .client
-        .json("DELETE", "/v1/session", None, Some(&token));
+        .json("DELETE", "/session", None, Some(&token));
     out.await.unwrap();
     // First the hook, then the inbox that this connection watches.
     for expected in [vec![kept], vec![]] {
@@ -233,7 +233,7 @@ async fn a_hook_created_through_one_copy_works_on_another() {
     // Before the connection signed in, nobody can give it a hook.
     let refused = second.client.request(
         "POST",
-        "/v1/webhooks",
+        "/webhooks",
         Some(json!({"receiver_id": receiver}).to_string().into_bytes()),
         Some(&token),
         Some("refused"),
@@ -320,7 +320,7 @@ async fn a_due_digest_goes_out_once() {
     let token = alice(&first).await;
     let quiet = second.client.json(
         "PUT",
-        "/v1/preferences",
+        "/preferences",
         Some(json!({"app_id": "demo", "mode": "silent"})),
         Some(&token),
     );
@@ -414,7 +414,7 @@ async fn inbox_hints_reach_connections_on_every_copy() {
     .await;
     let read = second.client.json(
         "POST",
-        "/v1/inbox/read",
+        "/inbox/read",
         Some(json!({"message_ids": [sent["id"]]})),
         Some(&token),
     );
@@ -433,7 +433,7 @@ async fn pages_do_not_repeat_or_skip_when_new_tings_arrive() {
         sent.push(to_alice(&second, &format!("page-{n}")).await["id"].clone());
     }
     sent.reverse();
-    let (mut got, mut path) = (vec![], "/v1/inbox?limit=2".to_owned());
+    let (mut got, mut path) = (vec![], "/inbox?limit=2".to_owned());
     for page in 0..3 {
         let node = if page % 2 == 0 { &*first } else { &second };
         let list = node.client.json("GET", &path, None, Some(&token));
@@ -441,7 +441,7 @@ async fn pages_do_not_repeat_or_skip_when_new_tings_arrive() {
         got.extend(ids(list["items"].as_array().unwrap()));
         to_alice(&first, &format!("later-{page}")).await;
         if let Some(cursor) = list["next_cursor"].as_str() {
-            path = format!("/v1/inbox?limit=2&cursor={cursor}");
+            path = format!("/inbox?limit=2&cursor={cursor}");
         }
     }
     assert_eq!(json!(got), json!(sent));
@@ -477,7 +477,7 @@ async fn stopping_finishes_connections_and_frees_the_receivers() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(ready().await, 503);
     // It still answers while the load balancer learns about it.
-    let me = client.json("GET", "/v1/me", None, Some(&token));
+    let me = client.json("GET", "/me", None, Some(&token));
     me.await.unwrap();
     within(20, running).await.unwrap().unwrap();
     for mut socket in sockets {
@@ -530,7 +530,7 @@ async fn a_practice_copy_keeps_everything_to_itself() {
     .await;
     // It takes everything that apps send, and shows it in the inbox.
     let sent = to_alice(&practice, "practice").await;
-    let inbox = practice.client.json("GET", "/v1/inbox", None, Some(&token));
+    let inbox = practice.client.json("GET", "/inbox", None, Some(&token));
     assert_eq!(inbox.await.unwrap()["items"][0]["id"], sent["id"]);
     copies::sweep(&practice.app).await.unwrap();
     nothing_for(&mut socket, Duration::from_secs(2)).await;

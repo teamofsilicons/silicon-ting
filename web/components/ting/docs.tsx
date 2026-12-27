@@ -44,8 +44,8 @@ export function DocsPage({ links }: { links: Links }) {
           <h2>Give your app a voice.</h2>
           <p>Manage your app through the developer portal, publish it to Silicon Apps, and register each notification type with a description and JSON Schema. Types use <code>app-id.tingid</code>: one alphanumeric ting ID, with no further nesting. Every send must match a registered type and its current schema.</p>
           <CodeBlock language="bash" code={`ting types register --type your-app.messageReceived --description 'A new message arrived' --schema '{"type":"object"}'\nting types update --type your-app.messageReceived --schema @message-schema.json\nting types list --app your-app --json`} />
-          <p>The type catalog is public at <code>/v1/apps/your-app/types</code>. Account recipients authorize apps through Silicon Accounts; anonymous receivers opt into apps on their own connection. Sending apps always supply a scoped Accounts proof.</p>
-          <CodeBlock language="json" filename="POST /v1/tings" code={sendExample} />
+          <p>The type catalog is public at <code>/apps/your-app/types</code>. Account recipients authorize apps through Silicon Accounts; anonymous receivers opt into apps on their own connection. Sending apps always supply a scoped Accounts proof.</p>
+          <CodeBlock language="json" filename="POST /tings" code={sendExample} />
           <p><code>for</code> reaches all of the user’s active sessions. Add <code>session_id</code> to reach one specific session, or use it without <code>for</code> for an anonymous receiver. Optional <code>from</code> attributes a ting to a Carbon or Silicon; omit it for an app-originated notification. The CLI exposes these as <code>--for</code>, <code>--session-id</code>, and <code>--from</code>. Preserve the exact payload and Ting key when retrying a send.</p>
           <div className={styles.tags}>
             <ButtonLink size="sm" href="/docs/api.md">API reference<ExternalLink size={14} aria-hidden="true" /></ButtonLink>

@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 return self.answer(200, seen)
         with lock:
-            name = f"{method} {path.rsplit('/', 1)[0] + '/{id}' if path.startswith('/v1/accounts/') else path}"
+            name = f"{method} {path.rsplit('/', 1)[0] + '/{id}' if path.startswith('/accounts/') else path}"
             seen[name] = seen.get(name, 0) + 1
         if down.is_set():
             return self.answer(503, {"error": "unavailable"})
@@ -75,22 +75,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"issuer": "https://accounts.teamofsilicons.com",
                                      "authorization_endpoint": "https://accounts.teamofsilicons.com/authorize"})
         # Silicon Apps, which needs no sign-in
-        if path == "/v1/apps":
+        if path == "/apps":
             query = dict(urllib.parse.parse_qsl(url.query))
             rows = [{"app_id": app, "name": app.title(), "authors": [{"uuid": uid(p)} for p in people]} for app, people in AUTHORS.items()]
             start = int(query.get("offset", 0))
             return self.answer(200, {"items": rows[start:start + 2], "total": len(rows)})
-        if path.startswith("/v1/apps/") and path.endswith("/authors"):
+        if path.startswith("/apps/") and path.endswith("/authors"):
             people = AUTHORS.get(path.split("/")[3])
             return self.answer(200, {"items": [{"uuid": uid(p)} for p in people]}) if people else self.answer(404, {})
         # Silicon Accounts
         if self.headers.get("Authorization") != BASIC:
             return self.answer(401, {"error": "invalid_client"})
-        if path.startswith("/v1/accounts/"):
+        if path.startswith("/accounts/"):
             wanted = urllib.parse.unquote(path.rsplit("/", 1)[1])
             found = [p for p in PEOPLE if wanted in (p, uid(p))]
             return self.answer(200, account(found[0])) if found else self.answer(404, {"error": "not_found"})
-        if path == "/v1/proofs/verify":
+        if path == "/proofs/verify":
             token = json.loads(raw)["proof_token"]
             claims = read(token, "sap_")
             if not claims:
@@ -103,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                 value["user"] = account(claims["user"])
             return self.answer(200, value)
         form = dict(urllib.parse.parse_qsl(raw))
-        if path == "/v1/oauth/token":
+        if path == "/oauth/token":
             token = form.get("slt") or form.get("code") or ""
             claims = read(token, "slt_")
             with lock:
@@ -116,13 +116,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"account": account(claims["user"]), "refresh_token": "sar_" + text,
                                      "refresh_token_expires_at": soon(claims.get("minutes", 60 * 24))})
         claims = read(form.get("token", ""), "sar_") or {}
-        if path == "/v1/oauth/introspect":
+        if path == "/oauth/introspect":
             with lock:
                 active = form["token"] not in ended
             who = account(claims["user"])
             return self.answer(200, {"active": active, "sub": who["uuid"], "aud": "ting", "kind": who["kind"], "id": who["id"],
                                      "token_type": "refresh_token", "exp": int(time.time()) + 3600} if active else {"active": False})
-        if path == "/v1/oauth/revoke":
+        if path == "/oauth/revoke":
             with lock:
                 ended.add(form["token"])
             return self.answer(200, {})

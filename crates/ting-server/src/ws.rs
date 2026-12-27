@@ -198,7 +198,7 @@ impl Worker {
                     .ok_or_else(|| Error::invalid("body must be the exact prepared JSON string."))?
                     .as_bytes();
                 let body = v::parse(raw, 256 * 1024)?;
-                let (_, mut result) = crate::app_call(&app, &h, "/v1/tings", raw, &body).await?;
+                let (_, mut result) = crate::app_call(&app, &h, "/tings", raw, &body).await?;
                 result["op"] = "accepted".into();
                 result
             }
