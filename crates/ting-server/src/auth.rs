@@ -62,6 +62,8 @@ pub struct Auth {
 }
 /// How long a login waits for the answer that another copy gets for the same credential.
 const SAME_LOGIN: Duration = Duration::from_secs(20);
+/// The longest that Accounts or Apps may take, also when they are asked twice.
+const UPSTREAM: Duration = Duration::from_secs(20);
 /// How long Accounts lets others keep its discovery document.
 const DISCOVERY: Duration = Duration::from_secs(300);
 fn now() -> i64 {
@@ -82,6 +84,23 @@ fn unavailable() -> Error {
     Error::unavailable(
         "Silicon Accounts could not confirm authority. Your saved session is unchanged; retry shortly.",
     )
+}
+/// Whether the connection ended before an answer came. A timeout, a refused connection and an
+/// answer with any status are not that.
+pub fn connection_broke(error: &(dyn std::error::Error + 'static)) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    std::iter::successors(Some(error), |error| (*error).source()).any(|error| {
+        error
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(|e| e.is_incomplete_message() || e.is_canceled())
+            || error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                // The last one is how TLS reports it.
+                matches!(
+                    e.kind(),
+                    ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof
+                )
+            })
+    })
 }
 fn expired() -> Error {
     Error::new(
@@ -141,7 +160,7 @@ impl Auth {
             app_secret: config.accounts_app_secret.clone(),
             apps_url: config.apps_url.trim_end_matches('/').into(),
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(20))
+                .timeout(UPSTREAM)
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
                 .build()?,
@@ -275,8 +294,26 @@ impl Auth {
             .request(method, format!("{}{path}", self.accounts))
             .basic_auth(&self.app_id, Some(&self.app_secret))
     }
+    /// Asks Accounts or Apps, and once more if the connection broke before an answer came. Only
+    /// for requests that change nothing or carry an Idempotency-Key; others use `upstream_once`.
     async fn upstream(&self, r: reqwest::RequestBuilder) -> Result<Value> {
-        let response = r.send().await.map_err(|_| unavailable())?;
+        let started = Instant::now();
+        let again = r.try_clone();
+        let response = match (r.send().await, again) {
+            (Err(error), Some(again)) if connection_broke(&error) => {
+                tracing::info!("the connection to Accounts or Apps broke; asking once more");
+                let left = UPSTREAM.saturating_sub(started.elapsed());
+                again.timeout(left).send().await
+            }
+            (response, _) => response,
+        };
+        Self::answer(response).await
+    }
+    async fn upstream_once(&self, r: reqwest::RequestBuilder) -> Result<Value> {
+        Self::answer(r.send().await).await
+    }
+    async fn answer(response: reqwest::Result<reqwest::Response>) -> Result<Value> {
+        let response = response.map_err(|_| unavailable())?;
         let status = response.status();
         let value: Value = response.json().await.map_err(|_| unavailable())?;
         if !status.is_success() {
@@ -490,9 +527,10 @@ impl Auth {
         }
         let operation = hash(key.as_bytes());
         let credential_hash = hash(credential.as_bytes());
-        // Accounts exchanges are single-use and do not support idempotent replay. The attempt is
-        // saved first, so a lost upstream response never reuses a code and revokes its family.
-        // Only the copy that saved it asks Accounts; the others wait for its answer.
+        // Accounts exchanges are single-use. The attempt is saved first, so a later login never
+        // reuses a code and revokes its family. Only the copy that saved it asks Accounts; the
+        // others wait for its answer. If its connection breaks, `upstream` repeats the exchange
+        // with the same key, and Accounts gives the same sign-in again.
         let mut give_up: Option<Instant> = None;
         loop {
             // One statement, because another copy may save its answer at any moment. With two, this
@@ -612,7 +650,8 @@ impl Auth {
         .map_err(storage)?;
         if let Some(bytes) = bytes {
             let s: Session = self.open(id, &bytes)?;
-            self.upstream(
+            // Without a key. `retry_revocations` repeats it.
+            self.upstream_once(
                 self.request(reqwest::Method::POST, "/v1/oauth/revoke")
                     .form(&[("token", &s.refresh)]),
             )

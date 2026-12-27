@@ -2220,6 +2220,7 @@ dependencies = [
  "clap",
  "hex",
  "hmac 0.12.1",
+ "hyper",
  "jsonschema",
  "rand 0.9.5",
  "reqwest",

@@ -126,7 +126,7 @@ Notifications are kept for three months, or one month when they are read or were
 - All copies need the same settings, above all the same `TING_ENCRYPTION_KEY`.
 - A connection pooler in front of Postgres must keep whole sessions, because `LISTEN` does not work in transaction mode.
 - The server does not start while `TING_DATABASE_PATH` is still set, so that nobody continues with an empty database by accident.
-- Nearly every request asks Accounts. When Accounts is down, people get "retry shortly" and stay signed in.
+- Nearly every request asks Accounts. If the connection breaks before an answer, Ting asks once more. When Accounts is down, people get "retry shortly" and stay signed in.
 - A blocked notification gets status 202 with `"status":"blocked"`, not an error.
 - Events from Accounts are checked and accepted, but change nothing, because each request asks Accounts anyway.
 - An app proves itself with a proof, never with its secret, and it needs a proof with the right scope for each kind of action.

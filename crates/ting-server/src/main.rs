@@ -14,6 +14,8 @@ mod namespaces;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod upstream_tests;
 mod validation;
 mod ws;
 
