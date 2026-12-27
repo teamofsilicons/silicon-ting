@@ -34,7 +34,10 @@ use sqlx::PgConnection;
 use std::{
     collections::{BTreeSet, HashMap},
     env,
-    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use ting_client::endpoints::{
@@ -193,27 +196,62 @@ pub struct HealthMetrics {
     requests_by_endpoint: Mutex<HashMap<String, u64>>,
 }
 impl HealthMetrics {
-    fn new() -> Self { Self { started: std::time::Instant::now(), requests_total: AtomicU64::new(0), requests_by_endpoint: Mutex::new(HashMap::new()) } }
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            requests_total: AtomicU64::new(0),
+            requests_by_endpoint: Mutex::new(HashMap::new()),
+        }
+    }
     fn record(&self, endpoint: &str) {
         self.requests_total.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut counts) = self.requests_by_endpoint.lock() { *counts.entry(endpoint.to_owned()).or_default() += 1; }
+        if let Ok(mut counts) = self.requests_by_endpoint.lock() {
+            *counts.entry(endpoint.to_owned()).or_default() += 1;
+        }
     }
     fn snapshot(&self) -> Value {
         let memory_used = proc_kb("VmRSS");
         let memory_total = proc_kb_from("/proc/meminfo", "MemTotal");
-        let (storage_used, storage_total) = std::process::Command::new("df").args(["-Pk", "."]).output().ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok()).and_then(|text| text.lines().last().map(str::to_owned))
-            .and_then(|line| { let fields: Vec<_> = line.split_whitespace().collect(); Some((fields.get(2)?.parse::<u64>().ok()? * 1024, fields.get(1)?.parse::<u64>().ok()? * 1024)) })
-            .map(|(used, total)| (Some(used), Some(total))).unwrap_or((None, None));
-        let requests_by_endpoint = self.requests_by_endpoint.lock().map(|counts| counts.clone()).unwrap_or_default();
+        let (storage_used, storage_total) = std::process::Command::new("df")
+            .args(["-Pk", "."])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .and_then(|text| text.lines().last().map(str::to_owned))
+            .and_then(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                Some((
+                    fields.get(2)?.parse::<u64>().ok()? * 1024,
+                    fields.get(1)?.parse::<u64>().ok()? * 1024,
+                ))
+            })
+            .map(|(used, total)| (Some(used), Some(total)))
+            .unwrap_or((None, None));
+        let requests_by_endpoint = self
+            .requests_by_endpoint
+            .lock()
+            .map(|counts| counts.clone())
+            .unwrap_or_default();
         json!({"status":"ok", "service":"silicon-ting", "uptime_seconds":self.started.elapsed().as_secs(),
             "memory":{"used_bytes":memory_used.map(|value| value * 1024),"total_bytes":memory_total.map(|value| value * 1024)},
             "storage":{"used_bytes":storage_used,"total_bytes":storage_total}, "requests_total":self.requests_total.load(Ordering::Relaxed),
             "requests_by_endpoint":requests_by_endpoint, "process":{"pid":std::process::id()}})
     }
 }
-fn proc_kb(key: &str) -> Option<u64> { proc_kb_from("/proc/self/status", key) }
-fn proc_kb_from(path: &str, key: &str) -> Option<u64> { std::fs::read_to_string(path).ok()?.lines().find_map(|line| { let (name, value) = line.split_once(':')?; (name == key).then(|| value.split_whitespace().next()?.parse::<u64>().ok()).flatten() }) }
+fn proc_kb(key: &str) -> Option<u64> {
+    proc_kb_from("/proc/self/status", key)
+}
+fn proc_kb_from(path: &str, key: &str) -> Option<u64> {
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            (name == key)
+                .then(|| value.split_whitespace().next()?.parse::<u64>().ok())
+                .flatten()
+        })
+}
 pub type Shared = Arc<App>;
 impl App {
     /// Registers this copy in the database. `copies::start` keeps it registered.
@@ -335,13 +373,12 @@ async fn ready(State(app): State<Shared>) -> Response {
     };
     response(status, json!({"status":text,"service":"ting"}))
 }
-async fn health(State(app): State<Shared>) -> Json<Value> { Json(app.health.snapshot()) }
+async fn health(State(app): State<Shared>) -> Json<Value> {
+    Json(app.health.snapshot())
+}
 fn router(app: Shared) -> Router {
     Router::new()
-        .route(
-            "/health",
-            get(health),
-        )
+        .route("/health", get(health))
         .route(
             "/healthz",
             get(|| async {
@@ -362,7 +399,11 @@ async fn request_id(
     next: Next,
 ) -> Response {
     let request_path = request.uri().path().to_owned();
-    let route = request.extensions().get::<MatchedPath>().map(|path| path.as_str().to_owned()).unwrap_or_else(|| "<unmatched>".to_owned());
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|path| path.as_str().to_owned())
+        .unwrap_or_else(|| "<unmatched>".to_owned());
     let browser_origin = request.headers().get("origin").cloned();
     let public_catalog = request
         .uri()
@@ -386,7 +427,10 @@ async fn request_id(
         Ok(()) => next.run(request).await,
         Err(error) => error.into_response(),
     };
-    if !matches!(request_path.as_str(), "/health" | "/healthz" | "/readyz" | "/health/live" | "/health/ready") {
+    if !matches!(
+        request_path.as_str(),
+        "/health" | "/healthz" | "/readyz" | "/health/live" | "/health/ready"
+    ) {
         app.health.record(&route);
     }
     response
