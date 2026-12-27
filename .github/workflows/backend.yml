@@ -1,6 +1,7 @@
 name: Backend
 on:
   pull_request:
+    branches: [staging]
   workflow_dispatch:
   push:
     branches: [main, staging]
