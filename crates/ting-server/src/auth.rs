@@ -790,18 +790,25 @@ impl Auth {
         }
         Ok(value)
     }
-    pub async fn proof(&self, headers: &HeaderMap, path: &str, _raw: &[u8]) -> Result<Proof> {
+    /// The proof of an app that acts for somebody, and that person's current c:/si: identity.
+    pub async fn proof(
+        &self,
+        headers: &HeaderMap,
+        path: &str,
+        _raw: &[u8],
+    ) -> Result<(Proof, String)> {
         let value = self.verified(headers, path).await?;
         if value["kind"] != "user_verification" {
             return Err(forbidden());
         }
-        let (uuid, _, _) = identity(&value["user"])?;
-        Ok(Proof {
+        let (uuid, id, _) = identity(&value["user"])?;
+        let proof = Proof {
             context: "accounts".into(),
             app_id: value["issuing_app"]["app_id"].as_str().unwrap().into(),
             actor_id: uuid.into(),
             expires_at: timestamp(&value["expires_at"])?,
-        })
+        };
+        Ok((proof, id.into()))
     }
     pub async fn app_authority(
         &self,

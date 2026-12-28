@@ -130,3 +130,4 @@ Notifications are kept for three months, or one month when they are read or were
 - A blocked notification gets status 202 with `"status":"blocked"`, not an error.
 - Events from Accounts are checked and accepted, but change nothing, because each request asks Accounts anyway.
 - An app proves itself with a proof, never with its secret, and it needs a proof with the right scope for each kind of action.
+- The proof is checked before anybody named in the request is looked up. Accounts allows 600 lookups a minute for all of Ting, so nobody without a good proof may cause one, or learn from the answer who exists.
