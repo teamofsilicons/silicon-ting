@@ -37,9 +37,9 @@ Sending is `POST /v1/tings`, handled by `Store::send`:
 
 ### Is somebody still signed in?
 
-Each copy asks Accounts about a sign-in once and uses the answer for 3 minutes. Accounts also tells each copy at once when somebody signs out or loses access, and the copy then forgets its answer. Only when that message cannot arrive, because the connection for it is down, does a sign-out at Accounts take up to 3 minutes. Signing out of Ting itself always counts at once.
+Each copy keeps a connection to Accounts, which tells it at once when somebody signs out or loses access. So a copy asks about a sign-in once and uses the answer for 30 minutes. While that connection is down, it uses an answer for 3 minutes, and a sign-out at Accounts takes that long at most. Signing out of Ting itself always counts at once.
 
-This is the `TokenChecker` of the [Accounts client](https://crates.io/crates/silicon-accounts-client). Proofs of apps are never remembered: Accounts is asked about each one.
+This is the `TokenChecker` of the [Accounts client](https://crates.io/crates/silicon-accounts-client). Ting tells it `never_refreshes`, because it never exchanges the refresh token of a sign-in for a new one. Code that does must take that away. Proofs of apps are never remembered: Accounts is asked about each one.
 
 ### Several copies
 
@@ -130,10 +130,10 @@ Notifications are kept for three months, or one month when they are read or were
 - A sign-in works only with the Accounts it came from. After a change of Accounts people sign in again, and changing back makes the old sign-ins work.
 - The server does not start while an old setting such as `TING_ACCOUNTS_URL` is still there. The message names the new one.
 - All copies need the same settings, above all the same `TING_ENCRYPTION_KEY`.
-- For its calls to Accounts and Apps, the server trusts the certificate authorities that browsers trust and those of its computer. `SSL_CERT_FILE` names others in place of the computer's. The question whether somebody is still signed in trusts only the second kind, so with `SSL_CERT_FILE` that file must cover your Accounts.
+- For its calls to Accounts and Apps, the server trusts the certificate authorities that browsers trust and those of its computer. `SSL_CERT_FILE` names others in place of the computer's.
 - A connection pooler in front of Postgres must keep whole sessions, because `LISTEN` does not work in transaction mode.
 - The server does not start while `TING_DATABASE_PATH` is still set, so that nobody continues with an empty database by accident.
-- If the connection to Accounts breaks before an answer, Ting asks once more. When Accounts is down, people whose sign-in was checked in the last 3 minutes go on. Others get "retry shortly" (503) and stay signed in.
+- If the connection to Accounts breaks before an answer, Ting asks once more. It repeats the question about a sign-in also after a 502, 503 or 504. When Accounts is down, people whose sign-in was checked in the last 3 minutes go on. Others get "retry shortly" (503) and stay signed in.
 - A blocked notification gets status 202 with `"status":"blocked"`, not an error.
 - Events from Accounts are checked and accepted, but change nothing, because the copies hear of sign-outs [another way](#is-somebody-still-signed-in).
 - An app proves itself with a proof, never with its secret, and it needs a proof with the right scope for each kind of action.
