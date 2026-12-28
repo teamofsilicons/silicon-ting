@@ -35,4 +35,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+silicon-accounts-client = "0.11"
 silicon-ting-client = { path = "../ting-client" }
+
+[dev-dependencies]
+futures-util = "0.3"

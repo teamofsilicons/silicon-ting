@@ -11,6 +11,8 @@ mod copies;
 mod copies_tests;
 mod error;
 mod namespaces;
+#[cfg(test)]
+mod sign_in_tests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -61,9 +63,13 @@ pub struct Config {
     pub rust_package: String,
     /// How long a stopping copy keeps serving, until the load balancer sends nobody any more.
     pub drain: Duration,
+    /// How long an answer of Accounts about a sign-in is used. A sign-out that Ting does not hear of
+    /// takes this long at most.
+    pub remember_sign_ins: Duration,
 }
 /// The most bytes that one ting to send can have.
 const SEND_LIMIT: usize = 256 * 1024;
+const REMEMBER_SIGN_INS: Duration = Duration::from_secs(180);
 /// The longest that stopping takes, with `drain`.
 const STOP_WITHIN: Duration = Duration::from_secs(24);
 /// The addresses this server uses; see `ting_client::endpoints` for how each one is chosen.
@@ -151,6 +157,7 @@ impl Config {
             repository_url: "https://github.com/teamofsilicons/silicon-ting".into(),
             rust_package: "silicon-ting-client".into(),
             drain: Duration::from_secs(number("TING_DRAIN_SECONDS", 5, 0..=15)?.into()),
+            remember_sign_ins: REMEMBER_SIGN_INS,
         })
     }
 }

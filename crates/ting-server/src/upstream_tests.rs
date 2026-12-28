@@ -22,14 +22,14 @@ struct Plan {
 pub struct Script(Mutex<Plan>);
 impl Script {
     /// The next requests to `path` meet these troubles, one each. The ones after that are fine.
-    fn plan(&self, path: &'static str, troubles: &[Trouble]) {
+    pub fn plan(&self, path: &'static str, troubles: &[Trouble]) {
         *self.0.lock().unwrap() = Plan {
             path,
             troubles: troubles.iter().copied().collect(),
             asked: vec![],
         };
     }
-    fn asked(&self) -> Vec<Option<String>> {
+    pub fn asked(&self) -> Vec<Option<String>> {
         self.0.lock().unwrap().asked.clone()
     }
 }
@@ -58,7 +58,12 @@ use Trouble::{Answers, Breaks};
 
 #[tokio::test]
 async fn questions_are_asked_once_more_only_after_a_broken_connection() {
-    let server = Server::start_with(|config| config.apps_url = config.accounts_url.clone()).await;
+    let server = Server::start_with(|config| {
+        config.apps_url = config.accounts_url.clone();
+        // Each request asks.
+        config.remember_sign_ins = Duration::ZERO;
+    })
+    .await;
     let token = server.login().await;
     let http = reqwest::Client::new();
     // What goes wrong, Ting's answer, and how often it asked.

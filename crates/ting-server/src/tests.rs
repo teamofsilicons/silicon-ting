@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    sign_in_tests::SignIns,
     testing::TestDatabase,
     upstream_tests::{Script, play},
 };
@@ -45,6 +46,7 @@ pub struct Server {
     pub lookups: Arc<AtomicUsize>,
     /// Lets Accounts break a connection or refuse.
     pub script: Arc<Script>,
+    pub sign_ins: Arc<SignIns>,
     pub database: TestDatabase,
 }
 impl std::ops::Deref for Server {
@@ -86,6 +88,7 @@ impl Server {
             }
         });
         let script = Arc::new(Script::default());
+        let sign_ins = Arc::new(SignIns::default());
         let accounts_router = Router::new().route("/.well-known/openid-configuration", get(|| async {
             Json(json!({"issuer": "https://accounts.company.test",
                 "authorization_endpoint": "https://accounts.company.test/authorize?tenant=one"}))
@@ -114,10 +117,7 @@ impl Server {
                     "refresh_token_expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()}))
             }
         }))
-        .route("/v1/oauth/introspect", axum::routing::post(|| async {
-            Json(json!({"active": true, "sub": ALICE, "aud": "ting", "kind": "carbon",
-                "token_type": "refresh_token", "exp": store::now() + 3600, "id": "c:alice"}))
-        }))
+        .merge(sign_ins.routes())
         .route("/v1/accounts/{id}", lookup.clone())
         .route("/v1/accounts/by-id/{id}", lookup)
         // Also stands in for Silicon Apps, when a test sets its address to this one.
@@ -141,6 +141,7 @@ impl Server {
             docs_url: "https://example.com/docs".into(),
             rust_package: "silicon-ting-client".into(),
             drain: Duration::ZERO,
+            remember_sign_ins: REMEMBER_SIGN_INS,
         };
         change(&mut config);
         let database = TestDatabase::new(&config.type_prefix_aliases).await;
@@ -158,6 +159,7 @@ impl Server {
             logins,
             lookups,
             script,
+            sign_ins,
             database,
         }
     }

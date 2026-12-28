@@ -13,13 +13,12 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use silicon_accounts_client::{AccountsClient, Introspection, TokenChecker, TokenCheckerOptions};
 use sqlx::{PgConnection, PgExecutor};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::Mutex,
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex as AsyncMutex;
 
 #[derive(Clone)]
 pub struct Principal {
@@ -57,7 +56,7 @@ pub struct Auth {
     app_secret: String,
     apps_url: String,
     http: reqwest::Client,
-    locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    checker: TokenChecker,
     sign_in_page: Mutex<Option<(Instant, url::Url)>>,
 }
 /// How long a login waits for the answer that another copy gets for the same credential.
@@ -102,6 +101,13 @@ pub fn connection_broke(error: &(dyn std::error::Error + 'static)) -> bool {
             })
     })
 }
+/// The same for a question of the checker, which tells it only in words: a timeout and a refused
+/// connection have others. `upstream_tests` fails if they change.
+fn answer_was_lost(error: &silicon_accounts_client::Error) -> bool {
+    error
+        .message()
+        .contains("The request POST /v1/oauth/introspect to ")
+}
 fn expired() -> Error {
     Error::new(
         401,
@@ -144,7 +150,8 @@ fn identity(account: &Value) -> Result<(&str, &str, &str)> {
 }
 impl Auth {
     pub fn new(config: &crate::Config, db: Db) -> anyhow::Result<Self> {
-        // For clients that do not name a provider themselves. `ting_client::tls` does.
+        // For clients that do not name a provider themselves, like the one of `checker`: this one
+        // offers post-quantum key exchange first. `ting_client::tls` names it.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let key = hex::decode(&config.encryption_key)?;
         anyhow::ensure!(
@@ -166,7 +173,20 @@ impl Auth {
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
                 .build()?,
-            locks: Mutex::new(HashMap::new()),
+            checker: TokenChecker::with_options(
+                AccountsClient::builder()
+                    .base_url(&config.accounts_url)
+                    .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
+                    .timeout(UPSTREAM)
+                    .max_retries(0)
+                    .build()?,
+                &config.accounts_app_id,
+                &config.accounts_app_secret,
+                TokenCheckerOptions {
+                    remember_for: config.remember_sign_ins,
+                    ..Default::default()
+                },
+            ),
             sign_in_page: Mutex::new(None),
         })
     }
@@ -210,16 +230,6 @@ impl Auth {
             .ok_or_else(|| {
                 Error::unavailable("Silicon Accounts did not publish a usable sign-in page.")
             })
-    }
-    fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
-        let mut locks = self.locks.lock().unwrap();
-        locks.retain(|_, v| v.strong_count() > 0);
-        if let Some(lock) = locks.get(id).and_then(Weak::upgrade) {
-            return lock;
-        }
-        let lock = Arc::new(AsyncMutex::new(()));
-        locks.insert(id.into(), Arc::downgrade(&lock));
-        lock
     }
     fn seal(&self, id: &str, value: &impl Serialize) -> Result<Vec<u8>> {
         let mut nonce = [0u8; 12];
@@ -339,37 +349,50 @@ impl Auth {
         }
         Ok(hash(token.as_bytes()))
     }
-    async fn live(&self, id: &str) -> Result<Session> {
-        let lock = self.lock(id);
-        let _guard = lock.lock().await;
-        let mut s = self.session(self.db.pool(), id).await?;
-        // Introspection accepts refresh tokens and checks the whole sign-in live.
-        // Ting needs identity only; no rotation means a lost refresh response cannot end a session.
-        let value = self
-            .upstream(
-                self.request(reqwest::Method::POST, "/v1/oauth/introspect")
-                    .form(&[("token", &s.refresh)]),
-            )
-            .await?;
-        match value["active"].as_bool() {
-            Some(true) => {}
-            Some(false) => return Err(expired()),
-            None => return Err(unavailable()),
+    /// Whether Accounts still knows a sign-in. The answer comes from memory when it may: the checker
+    /// asks at most once in `Config::remember_sign_ins`, and hears of sign-outs in between.
+    async fn check(&self, refresh: &str) -> Result<Introspection> {
+        let answer = async {
+            match self.checker.check(refresh).await {
+                Err(error) if answer_was_lost(&error) => {
+                    tracing::info!("the connection to Accounts broke; asking once more");
+                    self.checker.check(refresh).await
+                }
+                answer => answer,
+            }
+        };
+        // No error says that somebody signed out.
+        match tokio::time::timeout(UPSTREAM, answer).await {
+            Ok(Ok(token)) => Ok(token),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "a sign-in could not be checked");
+                Err(unavailable())
+            }
+            Err(_) => Err(unavailable()),
         }
-        if value["sub"] != s.uuid
-            || value["aud"] != self.app_id
-            || value["kind"] != s.kind
-            || value["token_type"] != "refresh_token"
-            || !value["exp"].as_i64().is_some_and(|exp| exp > now())
+    }
+    async fn live(&self, id: &str) -> Result<Session> {
+        let mut s = self.session(self.db.pool(), id).await?;
+        // Accounts checks the whole sign-in by its refresh token. Ting needs identity only; no
+        // rotation means a lost refresh response cannot end a session.
+        let token = self.check(&s.refresh).await?;
+        if !token.active {
+            return Err(expired());
+        }
+        if token.sub.as_ref() != Some(&s.uuid)
+            || token.aud != Some(json!(self.app_id))
+            || token.kind.map(|kind| kind.as_str()) != Some(s.kind.as_str())
+            || token.token_type.as_deref() != Some("refresh_token")
+            || token.exp.is_none_or(|exp| exp <= now())
         {
             return Err(unavailable());
         }
-        if let Some(handle) = value["id"]
-            .as_str()
+        if let Some(handle) = token
+            .id
             .filter(|id| v::actor_kind(id) == Some(s.kind.as_str()))
             && handle != s.id
         {
-            s.id = handle.into();
+            s.id = handle;
             self.save(id, &s).await?;
         }
         self.session(self.db.pool(), id).await?;
