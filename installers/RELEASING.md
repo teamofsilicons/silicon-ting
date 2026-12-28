@@ -1,12 +1,14 @@
 # Publishing Ting
 
-Keep the workspace, four Cargo package versions, `apps.yaml` and frontend package version in sync. Synchronize bundled CLI docs before building:
+Keep the workspace, five Cargo package versions, `apps.yaml`, the frontend package version and the default version in both installers in sync. Copy the docs and installers before building. The tests need Docker for a temporary Postgres:
 
 ```sh
 cp udd/cli.md crates/ting-cli/docs/cli.md
 cp udd/api.md crates/ting-cli/docs/api.md
+cp udd/*.md web/public/docs/
+cp scripts/install.sh scripts/install.ps1 web/public/
 cargo check --locked --workspace
-cargo test --locked --workspace
+bash deploy/pods/with-postgres.sh cargo test --locked --workspace
 cargo fmt --all --check
 ```
 
@@ -17,7 +19,7 @@ cargo publish -p silicon-ting-client --locked
 cargo publish -p silicon-ting-cli --locked
 ```
 
-Push a version tag such as `v0.4.0` after committing to main. `.github/workflows/release.yml` builds x86_64 and ARM64 packages on Linux, macOS and Windows and publishes six archives plus `SHA256SUMS`. The version tag must match the binary version. Each archive contains `ting` and its companion `ting-daemon`. Before packaging, every native CI runner executes the built target’s `--help`, `accounts --json`, and `login status --json` commands with a fresh local profile. Command failures or invalid Accounts/session JSON fail the job. Both packaging paths also check the binary version against the release tag.
+`main` accepts only pull requests from `staging`. After that merge, push a version tag such as `v0.4.0`. `.github/workflows/release.yml` builds x86_64 and ARM64 packages on Linux, macOS and Windows and publishes six archives plus `SHA256SUMS`. The version tag must match the binary version. Each archive contains `ting` and its companion `ting-daemon`. Before packaging, every native CI runner executes the built target’s `--help`, `accounts --json`, and `login status --json` commands with a fresh local profile. Command failures or invalid Accounts/session JSON fail the job. Both packaging paths also check the binary version against the release tag.
 
 ## Silicon Apps
 
@@ -52,11 +54,6 @@ The assembler verifies every native archive against its published checksum, acce
 
 ## Backend and frontend
 
-Use [backend deployment](../deploy/README.md) for the production AWS service. Deploy the frontend from the release source with the existing Vercel project binding after the backend is healthy:
-
-```sh
-cd web
-npx vercel deploy --prod --yes
-```
+[Backend deployment](../deploy/README.md) says how the backend goes live. The website publishes itself after a merge to `main` that changed `web`. If it needs something new from the backend, release the backend first.
 
 Verify the live sign-in, persistent browser and CLI sessions, logout, public docs and installed package version. Keep GitHub native archives available because optional system service installers download those versioned files and verify `SHA256SUMS`.

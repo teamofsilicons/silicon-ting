@@ -30,7 +30,7 @@ Without `--app`, type registration/update selects the label prefix. The Rust cli
 
 A prefix already owned by `cells` cannot be assigned to `silicon-cells`. Removing or reassigning an existing alias fails `migrate` and startup rather than transferring its historical data. Preserve the runtime setting and the database together across backups and restores. There is no ownership-transfer API or implicit migration by handle. Legacy identity archives remain quarantined under the existing Accounts migration policy.
 
-Back up the database and runtime configuration, set the runtime variable for `migrate` and for every copy, run `migrate`, and start the new copies before registering aliased types. An alias-unaware binary must never share the live database with the new version. A failed startup leaves ownership unchanged. Do not downgrade to an alias-unaware binary against this database: restore the matching pre-change database and runtime snapshot as part of an intentional rollback. No production deployment or runtime-secret update is performed by the source change itself.
+Back up the database and runtime configuration, set the runtime variable for `migrate` and for every copy, run `migrate`, and start the new copies before registering aliased types. An alias-unaware binary must never share the live database with the new version. A failed startup leaves ownership unchanged. Do not downgrade to an alias-unaware binary against this database: restore the matching pre-change database and runtime snapshot as part of an intentional rollback.
 
 ## Local acceptance
 

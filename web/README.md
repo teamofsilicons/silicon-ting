@@ -1,6 +1,6 @@
 # Ting browser workspace
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 The website at `ting.teamofsilicons.com`: the inbox, apps, preferences, connections, settings and documentation. People use it in a browser. Its own server only builds the pages. All data comes from the [Ting server](../crates/ting-server/README.md).
 
@@ -56,7 +56,7 @@ Carbon sign-in opens Silicon Accounts with a secure popup and full-page fallback
 
 All application, inbox, preference, subscription and webhook requests are account-scoped. Silicon Apps supplies the catalog; app authors can manage notification types. The developer portal manages app configuration and publication.
 
-The workspace lives at `/` (inbox), `/apps`, `/preferences`, `/connections`, `/docs` and `/settings`; links to the earlier `/#page` addresses redirect. Documentation is also available at `/docs/api.md`, `/docs/cli.md`, `/docs/integration.md`, and `/docs/understanding.md`. Installers are served at `/install.sh` and `/install.ps1`. The appearance (light, dark or system) is saved per browser.
+The workspace lives at `/` (inbox), `/apps`, `/preferences`, `/connections`, `/docs` and `/settings`; links to the earlier `/#page` addresses redirect. Documentation is also available at `/docs/accounts.md`, `/docs/api.md`, `/docs/cli.md`, `/docs/integration.md`, and `/docs/understanding.md`. Installers are served at `/install.sh` and `/install.ps1`. The appearance (light, dark or system) is saved per browser.
 
 ## Where data is kept
 
@@ -64,7 +64,7 @@ Nothing that matters is in the browser: the sign-in is in a cookie that page cod
 
 ## Things that surprise people
 
-- A merge to `main` publishes the website through Vercel. The backend is deployed separately.
+- A merge to `main` that changes `web` publishes the website: GitHub moves the branch `website`, and Vercel builds that. The backend is deployed separately.
 - In Vercel, the project's Root Directory must be `web`.
 - `/v1` on the website's address does not exist. Only the backend has it.
 - `public/install.*` and the files in `public/docs/`, apart from `integration.md`, are copies of files in `scripts/` and `udd/`. Change the originals and copy them.

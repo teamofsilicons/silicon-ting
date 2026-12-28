@@ -1,6 +1,6 @@
 # Ting server
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 `ting-server` is Ting's backend: one Rust program (axum) that keeps everything in Postgres, so several copies of it can run at once. The `ting` command, the local daemon, the website and other apps' servers call it. It calls Silicon Accounts to check people and apps, and Silicon Apps to find out who may manage an app. How the whole product fits together is in [understanding.md](../../udd/understanding.md).
 
@@ -80,8 +80,8 @@ cargo run -p silicon-ting-server
 
 ```sh
 bash deploy/pods/with-postgres.sh cargo test -p silicon-ting-server
-python3 scripts/test-prefix-aliases.py
-python3 scripts/test-self-hosted-accounts.py
+bash deploy/pods/with-postgres.sh python3 scripts/test-prefix-aliases.py
+bash deploy/pods/with-postgres.sh python3 scripts/test-self-hosted-accounts.py
 ```
 
 `with-postgres.sh` starts a temporary Postgres with Docker. Each test makes a database of its own in the Postgres that `TING_TEST_DATABASE_URL` names. The tests start their own stand-ins for Accounts and Apps and need no real secrets. The two scripts also use the real `ting` program. The last one checks that one setting moves Ting to another Accounts.
@@ -124,6 +124,7 @@ Notifications are kept for three months, or one month when they are read or were
 - A sign-in works only with the Accounts it came from. After a change of Accounts people sign in again, and changing back makes the old sign-ins work.
 - The server does not start while an old setting such as `TING_ACCOUNTS_URL` is still there. The message names the new one.
 - All copies need the same settings, above all the same `TING_ENCRYPTION_KEY`.
+- For its calls to Accounts and Apps, the server trusts the certificate authorities that browsers trust and those of its computer. `SSL_CERT_FILE` names others in place of the computer's.
 - A connection pooler in front of Postgres must keep whole sessions, because `LISTEN` does not work in transaction mode.
 - The server does not start while `TING_DATABASE_PATH` is still set, so that nobody continues with an empty database by accident.
 - Nearly every request asks Accounts. If the connection breaks before an answer, Ting asks once more. When Accounts is down, people get "retry shortly" and stay signed in.

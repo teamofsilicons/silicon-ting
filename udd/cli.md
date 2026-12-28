@@ -2,7 +2,7 @@
 
 > This guide is for versions after 0.4.0. Does `ting --version` say 0.4.0 or older? Then read [the guide for 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/cli.md): `ting config`, `ting subscriptions allow` and the address options below came later, and the address is set with `--api-url` or `TING_API_URL`.
 
-Ting 0.3 uses Silicon Accounts for Carbon and Silicon identities and Silicon Apps for application discovery. Account inboxes, preferences and webhooks belong to an account; live receiver sessions may also be anonymous. Applications use scoped Silicon Accounts app tokens to register recipients and send notifications.
+Ting uses Silicon Accounts for Carbon and Silicon identities and Silicon Apps for application discovery. Account inboxes, preferences and webhooks belong to an account; live receiver sessions may also be anonymous. Applications use scoped Silicon Accounts app tokens to register recipients and send notifications.
 
 ## Install and discover
 
@@ -38,7 +38,7 @@ ting config get accounts-backend-url
 ting config unset accounts-backend-url
 ```
 
-`config list` also shows where each address was chosen. Settings are saved privately in the selected profile, and a `ting-server` run by the same account reads them too, so a company with its own Silicon Accounts sets that one address. Use HTTPS except on the same computer. URLs cannot contain credentials, path prefixes, query strings or fragments. `--api-url` and `TING_API_URL` are gone; `ting` stops with an explanation while `TING_API_URL` is set.
+`config list` also shows where each address was chosen. Settings are saved privately in the selected profile, and a `ting-server` run by the same account reads them too, so a company with its own Silicon Accounts sets that one address. Use HTTPS except on the same computer. Commands trust only certificates that browsers trust; `ting listen` and the daemon's live connection also trust the certificate authorities of this computer, such as a company's own. URLs cannot contain credentials, path prefixes, query strings or fragments. `--api-url` and `TING_API_URL` are gone; `ting` stops with an explanation while `TING_API_URL` is set.
 
 A saved sign-in works only with the Accounts that issued it. After `accounts-backend-url` changes, commands report `session_accounts_mismatch` until you sign in again. If the Ting backend uses a different Accounts than the one you set, `ting` stops with `accounts_mismatch` before it sends your token.
 
@@ -229,7 +229,7 @@ ting unhook HOOK_ID
 ting daemon reconnect
 ```
 
-Omitted secret and health settings preserve their current values when reattaching a hook. `--clear-secret`, `--clear-health-url` and `--takeover` require `--id`. Use `--takeover` only to explicitly replace another receiver binding.
+An HTTPS destination needs a certificate that browsers trust. Omitted secret and health settings preserve their current values when reattaching a hook. `--clear-secret`, `--clear-health-url` and `--takeover` require `--id`. Use `--takeover` only to explicitly replace another receiver binding.
 
 The destination receives `{"tings":[...]}` with the `Ting-Webhook-Id` header and optional bearer secret. Each notification includes `id`, immutable `created_at`, `type`, `data`, `metadata`, `key`, `for`, `from`, `session_id`, `silent`, and `silent_digest`. App-originated `from` and unspecified `session_id` are null. `silent_digest: true` means the daily schedule released the notification. Return exactly HTTP 204 after durable acceptance. Forwarding is at least once; deduplicate IDs at your destination. After HTTP 204, the daemon does not retransmit a copy whose read receipt is explicitly rejected because its authority was removed; that ting may remain unread on the server. Ting read state is not an application-specific delivery receipt.
 
