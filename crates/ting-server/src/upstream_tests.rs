@@ -9,6 +9,8 @@ use ting_client::websocket::WebSocket;
 #[derive(Clone, Copy)]
 pub enum Trouble {
     Breaks,
+    /// Says nothing for this long, and then breaks.
+    BreaksAfter(Duration),
     Answers(StatusCode),
 }
 #[derive(Default)]
@@ -48,16 +50,20 @@ pub async fn play(State(script): State<Arc<Script>>, request: Request, next: Nex
     match trouble {
         // Ends the task of this connection, and the connection with it.
         Some(Trouble::Breaks) => std::panic::resume_unwind(Box::new("the connection breaks")),
+        Some(Trouble::BreaksAfter(time)) => {
+            tokio::time::sleep(time).await;
+            std::panic::resume_unwind(Box::new("the connection breaks"))
+        }
         Some(Trouble::Answers(status)) => {
             (status, Json(json!({"error": "server_error"}))).into_response()
         }
         None => next.run(request).await,
     }
 }
-use Trouble::{Answers, Breaks};
+use Trouble::{Answers, Breaks, BreaksAfter};
 
 #[tokio::test]
-async fn questions_are_asked_once_more_only_after_a_broken_connection() {
+async fn a_broken_connection_costs_the_caller_nothing() {
     let server = Server::start_with(|config| {
         config.apps_url = config.accounts_url.clone();
         // Each request asks.
@@ -67,16 +73,27 @@ async fn questions_are_asked_once_more_only_after_a_broken_connection() {
     let token = server.login().await;
     let http = reqwest::Client::new();
     // What goes wrong, Ting's answer, and how often it asked.
-    let cases: [(&[Trouble], u16, usize); 6] = [
+    const BUSY: Trouble = Answers(StatusCode::SERVICE_UNAVAILABLE);
+    const RESTARTS: Trouble = Answers(StatusCode::BAD_GATEWAY);
+    type Case = (&'static [Trouble], u16, usize);
+    let always: [Case; 4] = [
         (&[], 200, 1),
         (&[Breaks], 200, 2),
         (&[Breaks, Breaks], 503, 2),
-        (&[Answers(StatusCode::SERVICE_UNAVAILABLE)], 503, 1),
-        (&[Answers(StatusCode::BAD_GATEWAY)], 503, 1),
-        (&[Breaks, Answers(StatusCode::BAD_GATEWAY)], 503, 2),
+        (&[Breaks, RESTARTS], 503, 2),
     ];
-    for (path, upstream) in [("/v1/me", "/v1/oauth/introspect"), ("/v1/apps", "/v1/apps")] {
-        for (troubles, status, questions) in cases {
+    // Only the question about a sign-in is repeated after such an answer.
+    let sign_in: [Case; 3] = [
+        (&[BUSY], 200, 2),
+        (&[RESTARTS], 200, 2),
+        (&[BUSY, BUSY], 503, 2),
+    ];
+    let others: [Case; 2] = [(&[BUSY], 503, 1), (&[RESTARTS], 503, 1)];
+    for (path, upstream, more) in [
+        ("/v1/me", "/v1/oauth/introspect", &sign_in[..]),
+        ("/v1/apps", "/v1/apps", &others[..]),
+    ] {
+        for &(troubles, status, questions) in always.iter().chain(more) {
             server.script.plan(upstream, troubles);
             let answer = http
                 .get(format!("{}{path}", server.client.origin))
@@ -88,6 +105,20 @@ async fn questions_are_asked_once_more_only_after_a_broken_connection() {
             assert_eq!(server.script.asked().len(), questions, "{path}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_repeated_question_about_a_sign_in_ends_in_time() {
+    let server = Server::start().await;
+    let token = server.login().await;
+    let silence = [5, 60].map(|seconds| BreaksAfter(Duration::from_secs(seconds)));
+    server.script.plan("/v1/oauth/introspect", &silence);
+    let asked = std::time::Instant::now();
+    let answer = server.client.json("GET", "/v1/me", None, Some(&token));
+    assert_eq!(answer.await.unwrap_err().code, "dependency_unavailable");
+    assert_eq!(server.script.asked().len(), 2);
+    // 20 seconds for both, not for each.
+    assert!(asked.elapsed() < Duration::from_secs(22));
 }
 
 #[tokio::test]

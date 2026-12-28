@@ -101,13 +101,6 @@ pub fn connection_broke(error: &(dyn std::error::Error + 'static)) -> bool {
             })
     })
 }
-/// The same for a question of the checker, which tells it only in words: a timeout and a refused
-/// connection have others. `upstream_tests` fails if they change.
-fn answer_was_lost(error: &silicon_accounts_client::Error) -> bool {
-    error
-        .message()
-        .contains("The request POST /v1/oauth/introspect to ")
-}
 fn expired() -> Error {
     Error::new(
         401,
@@ -178,12 +171,14 @@ impl Auth {
                     .base_url(&config.accounts_url)
                     .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
                     .timeout(UPSTREAM)
-                    .max_retries(0)
+                    .max_retries(1)
                     .build()?,
                 &config.accounts_app_id,
                 &config.accounts_app_secret,
                 TokenCheckerOptions {
                     remember_for: config.remember_sign_ins,
+                    // Ting exchanges no refresh token. Code that does must remove this.
+                    never_refreshes: true,
                     ..Default::default()
                 },
             ),
@@ -349,20 +344,11 @@ impl Auth {
         }
         Ok(hash(token.as_bytes()))
     }
-    /// Whether Accounts still knows a sign-in. The answer comes from memory when it may: the checker
-    /// asks at most once in `Config::remember_sign_ins`, and hears of sign-outs in between.
+    /// Whether Accounts still knows a sign-in. The checker remembers the answer for 30 minutes while it
+    /// hears of sign-outs, and for `Config::remember_sign_ins` while it does not.
     async fn check(&self, refresh: &str) -> Result<Introspection> {
-        let answer = async {
-            match self.checker.check(refresh).await {
-                Err(error) if answer_was_lost(&error) => {
-                    tracing::info!("the connection to Accounts broke; asking once more");
-                    self.checker.check(refresh).await
-                }
-                answer => answer,
-            }
-        };
-        // No error says that somebody signed out.
-        match tokio::time::timeout(UPSTREAM, answer).await {
+        // No error says that somebody signed out. The limit counts for a repeated question too.
+        match tokio::time::timeout(UPSTREAM, self.checker.check(refresh)).await {
             Ok(Ok(token)) => Ok(token),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "a sign-in could not be checked");

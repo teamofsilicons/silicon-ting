@@ -6,7 +6,10 @@ use axum::body::Body;
 use futures_util::stream;
 use std::{
     convert::Infallible,
-    sync::{Mutex, atomic::AtomicUsize},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, AtomicUsize},
+    },
     time::Instant,
 };
 use ting_client::websocket::{Event, WebSocket};
@@ -20,7 +23,7 @@ pub struct SignIns {
     /// Without it Accounts answers 404, as one that is too old for it.
     has_feed: AtomicBool,
     feed: Mutex<Option<mpsc::UnboundedSender<&'static str>>>,
-    acknowledged: AtomicBool,
+    acknowledged: AtomicU64,
 }
 impl SignIns {
     pub fn routes(self: &Arc<Self>) -> Router {
@@ -58,6 +61,8 @@ async fn events(State(sign_ins): State<Arc<SignIns>>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let (feed, waiting) = mpsc::unbounded_channel();
+    // As Accounts greets a receiver that it does not know yet.
+    feed.send("event: reset\ndata: {}\nid: 1\n\n").unwrap();
     feed.send("event: ready\ndata: {}\n\n").unwrap();
     *sign_ins.feed.lock().unwrap() = Some(feed);
     let frames = stream::unfold(waiting, |mut waiting| async {
@@ -66,8 +71,9 @@ async fn events(State(sign_ins): State<Arc<SignIns>>) -> Response {
     });
     Body::from_stream(frames).into_response()
 }
-async fn acknowledge(State(sign_ins): State<Arc<SignIns>>) -> Json<Value> {
-    sign_ins.acknowledged.store(true, Ordering::SeqCst);
+async fn acknowledge(State(sign_ins): State<Arc<SignIns>>, Json(ack): Json<Value>) -> Json<Value> {
+    let id = ack["id"].as_u64().unwrap();
+    sign_ins.acknowledged.store(id, Ordering::SeqCst);
     Json(json!({}))
 }
 
@@ -127,21 +133,29 @@ async fn many_requests_with_one_sign_in_cost_one_question() {
 
 #[tokio::test]
 async fn a_sign_out_takes_effect_at_once_and_reaches_open_connections() {
-    let server = Server::start().await;
+    // While the feed is up, only the sign-out itself makes Ting ask again.
+    let server = Server::start_with(|config| config.remember_sign_ins = Duration::ZERO).await;
     server.sign_ins.has_feed.store(true, Ordering::SeqCst);
     let token = server.login().await;
     let mut socket = WebSocket::connect(&server.client).await.unwrap();
     socket.watch_inbox(&token).await.unwrap();
+    // The first question opens the feed. Answers are kept once it is open.
     until("the feed is open", 5, || {
-        server.sign_ins.feed.lock().unwrap().is_some()
+        server.sign_ins.acknowledged.load(Ordering::SeqCst) == 1
     })
     .await;
+    // Ting reads the rest of the greeting.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(me(&server, &token).await.0, 200);
-    assert_eq!(server.sign_ins.questions(), 1);
+    let before = server.sign_ins.questions();
+    for _ in 0..20 {
+        assert_eq!(me(&server, &token).await.0, 200);
+    }
+    assert_eq!(server.sign_ins.questions(), before);
 
     server.sign_ins.end();
     until("Ting heard of it", 5, || {
-        server.sign_ins.acknowledged.load(Ordering::SeqCst)
+        server.sign_ins.acknowledged.load(Ordering::SeqCst) == 7
     })
     .await;
     assert_eq!(me(&server, &token).await, signed_out());

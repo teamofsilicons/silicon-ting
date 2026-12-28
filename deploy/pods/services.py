@@ -5,6 +5,7 @@ a `wait` inside a token makes the answer slow, /_down makes everything fail for 
 all sign-ins of a person at Accounts, which says so in its feed of sign-outs.
 """
 import base64
+import itertools
 import json
 import queue
 import socket
@@ -22,6 +23,7 @@ from ting_test import AUTHORS, PEOPLE, uid
 HOSTS = ["backend.accounts.teamofsilicons.com", "backend.apps.teamofsilicons.com", "accounts.teamofsilicons.com", "apps.teamofsilicons.com"]
 BASIC = "Basic " + base64.b64encode(b"ting:made-up-app-secret").decode()
 used, ended, seen, issued, feeds = set(), set(), {}, {}, []
+numbers = itertools.count(1)
 down = threading.Event()
 lock = threading.Lock()
 
@@ -67,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
-        event = "event: ready\ndata: {}\n\n"
+        event = f"event: reset\ndata: {{}}\nid: {next(numbers)}\n\nevent: ready\ndata: {{}}\n\n"
         try:
             while not down.is_set():
                 self.wfile.write(event.encode())
@@ -90,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 ended.update(issued.get(raw, ()))
                 for feed in feeds:
-                    feed.put(f'event: signed_out\ndata: {{"account_uuid":"{uid(raw)}"}}\nid: {len(ended)}\n\n')
+                    feed.put(f'event: signed_out\ndata: {{"account_uuid":"{uid(raw)}"}}\nid: {next(numbers)}\n\n')
             return self.answer(200, {})
         if path == "/_seen":
             with lock:

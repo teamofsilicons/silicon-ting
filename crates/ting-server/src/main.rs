@@ -63,8 +63,8 @@ pub struct Config {
     pub rust_package: String,
     /// How long a stopping copy keeps serving, until the load balancer sends nobody any more.
     pub drain: Duration,
-    /// How long an answer of Accounts about a sign-in is used. A sign-out that Ting does not hear of
-    /// takes this long at most.
+    /// How long an answer of Accounts about a sign-in is used while Ting does not hear of sign-outs.
+    /// One takes this long at most then.
     pub remember_sign_ins: Duration,
 }
 /// The most bytes that one ting to send can have.
