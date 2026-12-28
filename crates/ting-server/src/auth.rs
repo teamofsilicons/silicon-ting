@@ -524,7 +524,7 @@ impl Auth {
     ) -> Result<(u16, Value)> {
         if !(16..=255).contains(&key.len()) || !key.bytes().all(|b| (33..=126).contains(&b)) {
             return Err(Error::invalid(
-                "Idempotency-Key must contain 16–255 visible ASCII characters.",
+                "Idempotency-Key must contain 16–200 visible ASCII characters.",
             ));
         }
         let operation = hash(key.as_bytes());

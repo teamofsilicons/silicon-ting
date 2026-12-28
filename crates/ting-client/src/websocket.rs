@@ -208,7 +208,7 @@ impl WebSocket {
         .await
     }
 
-    /// Replaces the previous inbox watch. Uses a Ting session, never a DM token.
+    /// Replaces the previous inbox watch. Uses a Ting session, never an app token.
     pub async fn watch_inbox(&mut self, session: &str) -> Result<Value> {
         bounded(session, "Session token", 32768)?;
         self.request(
@@ -229,7 +229,7 @@ impl WebSocket {
 
     /// Explicitly acknowledge listed IDs on the currently authorized hook. `delivery`
     /// requires durable queuing; `read` requires durable destination acceptance and
-    /// changes Ting's own read state. Neither represents a DM delivered/read receipt.
+    /// changes Ting's own read state. Neither is the sending app's own delivered/read receipt.
     pub async fn ack(&mut self, hook: &str, messages: &[String], kind: &str) -> Result<Value> {
         bounded(hook, "Webhook ID", 255)?;
         ids(messages, false)?;
