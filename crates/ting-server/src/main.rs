@@ -738,6 +738,26 @@ async fn http(
         );
         return Ok(r);
     }
+    // Unknown top-level paths are public 404s. Authenticate only routes that can exist so a
+    // missing token cannot turn a typo into a misleading 401.
+    if !matches!(
+        parts.first().copied(),
+        Some(
+            "apps"
+                | "tings"
+                | "subscriptions"
+                | "sent"
+                | "session"
+                | "me"
+                | "preferences"
+                | "inbox"
+                | "sessions"
+                | "silent-schedule"
+                | "webhooks"
+        )
+    ) {
+        return Err(Error::not_found());
+    }
     if let ("POST", ["apps", aid, "types"]) = (method.as_str(), parts.as_slice())
         && headers
             .get("authorization")

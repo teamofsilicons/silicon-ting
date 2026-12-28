@@ -312,6 +312,17 @@ async fn public_schemas_are_enforced_before_acceptance() {
 }
 
 #[tokio::test]
+async fn unknown_routes_are_not_authenticated() {
+    let server = Server::start().await;
+    let error = server
+        .client
+        .json("GET", "/v1/nothing", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "not_found");
+}
+
+#[tokio::test]
 async fn heartbeat_continues_while_accounts_verification_is_slow() {
     let server = Server::start().await;
     let mut socket = WebSocket::connect(&server.client).await.unwrap();
