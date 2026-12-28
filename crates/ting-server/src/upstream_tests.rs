@@ -70,7 +70,7 @@ async fn questions_are_asked_once_more_only_after_a_broken_connection() {
         (&[Answers(StatusCode::BAD_GATEWAY)], 503, 1),
         (&[Breaks, Answers(StatusCode::BAD_GATEWAY)], 503, 2),
     ];
-    for (path, upstream) in [("/me", "/oauth/introspect"), ("/apps", "/apps")] {
+    for (path, upstream) in [("/v1/me", "/v1/oauth/introspect"), ("/v1/apps", "/v1/apps")] {
         for (troubles, status, questions) in cases {
             server.script.plan(upstream, troubles);
             let answer = http
@@ -91,14 +91,14 @@ async fn a_ting_is_accepted_although_the_connection_broke() {
     let mut socket = WebSocket::connect(&server.client).await.unwrap();
     let id = socket.session_id().to_owned();
     socket.register(&["demo".into()], None).await.unwrap();
-    server.script.plan("/proofs/verify", &[Breaks]);
+    server.script.plan("/v1/proofs/verify", &[Breaks]);
     let sent = server.send(&id, "one", json!({"task": "first"})).await;
     assert_eq!(server.script.asked().len(), 2);
     // The same key again gives the same ting.
     let same = server.send(&id, "one", json!({"task": "first"})).await;
     assert_eq!(sent.unwrap()["id"], same.unwrap()["id"]);
 
-    server.script.plan("/proofs/verify", &[Breaks, Breaks]);
+    server.script.plan("/v1/proofs/verify", &[Breaks, Breaks]);
     let refused = server.send(&id, "two", json!({"task": "second"})).await;
     assert_eq!(refused.unwrap_err().code, "dependency_unavailable");
     assert_eq!(server.script.asked().len(), 2);
@@ -107,16 +107,16 @@ async fn a_ting_is_accepted_although_the_connection_broke() {
 #[tokio::test]
 async fn a_sign_in_is_repeated_with_its_key_and_a_sign_out_is_not() {
     let server = Server::start().await;
-    server.script.plan("/oauth/token", &[Breaks]);
+    server.script.plan("/v1/oauth/token", &[Breaks]);
     let token = server.login().await;
     let key = Some("test-login-operation".to_owned());
     assert_eq!(server.script.asked(), [key.clone(), key]);
 
     // A sign-out has no key. A timer repeats it later.
-    server.script.plan("/oauth/revoke", &[Breaks]);
+    server.script.plan("/v1/oauth/revoke", &[Breaks]);
     server
         .client
-        .json("DELETE", "/session", None, Some(&token))
+        .json("DELETE", "/v1/session", None, Some(&token))
         .await
         .unwrap();
     assert_eq!(server.script.asked(), [None]);

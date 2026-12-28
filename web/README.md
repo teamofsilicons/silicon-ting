@@ -20,9 +20,9 @@ Ting's own screens live in `components/ting/`, the routes in `app/`, and the fra
 
 ## How it works
 
-1. `app/layout.tsx` puts `WorkspaceProvider` from `components/ting/workspace.tsx` around every page. It asks `GET /me` who is signed in.
+1. `app/layout.tsx` puts `WorkspaceProvider` from `components/ting/workspace.tsx` around every page. It asks `GET /v1/me` who is signed in.
 2. Each page in `app/` shows one screen from `components/ting/`. Screens load their lists with `lib/use-list.ts`, which calls the backend at its own address through `lib/api.ts`.
-3. While somebody is signed in, `workspace.tsx` keeps a WebSocket to the backend, `/ws`. A message on it means that something changed, and the inbox loads again. After a lost connection it tries again by itself.
+3. While somebody is signed in, `workspace.tsx` keeps a WebSocket to the backend, `/v1/ws`. A message on it means that something changed, and the inbox loads again. After a lost connection it tries again by itself.
 4. Sign-in opens a small window with `lib/accounts-popup.ts`. If the browser blocks it, the whole page goes to sign-in and comes back.
 
 ## Run and test
@@ -39,7 +39,7 @@ npm start
 
 The development and build scripts disable Next.js telemetry before loading the framework, including in CI and production builds.
 
-This site serves pages only. The browser calls the backend at its own address, for `` and WebSockets, and the backend accepts the site's exact address (`SILICON_TING_URL` on the server). `lib/endpoints.ts` lists every address and the server reads them for each request, so one build works for any company:
+This site serves pages only. The browser calls the backend at its own address, for `/v1` and WebSockets, and the backend accepts the site's exact address (`SILICON_TING_URL` on the server). `lib/endpoints.ts` lists every address and the server reads them for each request, so one build works for any company:
 
 | Variable | Default |
 | --- | --- |
@@ -66,6 +66,6 @@ Nothing that matters is in the browser: the sign-in is in a cookie that page cod
 
 - A merge to `main` publishes the website through Vercel. The backend is deployed separately.
 - In Vercel, the project's Root Directory must be `web`.
-- `` on the website's address does not exist. Only the backend has it.
+- `/v1` on the website's address does not exist. Only the backend has it.
 - `public/install.*` and the files in `public/docs/`, apart from `integration.md`, are copies of files in `scripts/` and `udd/`. Change the originals and copy them.
 - The website and the backend must have the same version of the sign-in. Deploy the backend first.

@@ -102,7 +102,7 @@ impl WebSocket {
     /// Connect without granting authority. Each send/subscription supplies its own
     /// app token or account session.
     pub async fn connect(client: &Client) -> Result<Self> {
-        Self::connect_path(client, "/ws").await
+        Self::connect_path(client, "/v1/ws").await
     }
 
     async fn connect_path(client: &Client, path: &str) -> Result<Self> {

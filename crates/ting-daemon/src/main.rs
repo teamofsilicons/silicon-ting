@@ -618,7 +618,7 @@ async fn socket_loop(shared: Shared, mut rx: mpsc::Receiver<SocketCommand>) {
         }
         let api = target.unwrap_or_else(|| first.as_ref().unwrap().api.clone());
         let url = format!(
-            "{}/ws?protocol=v1",
+            "{}/v1/ws?protocol=v1",
             api.replacen("https://", "wss://", 1)
                 .replacen("http://", "ws://", 1)
         );
@@ -715,7 +715,7 @@ async fn cleanup_missing(shared: &Shared, hook: &Hook) -> Result<()> {
     let session = session_for(hook)?;
     let client = Client::new(&hook.api)?;
     for id in ids {
-        let path = format!("/inbox/{}", segment(&id));
+        let path = format!("/v1/inbox/{}", segment(&id));
         match client.json("GET", &path, None, Some(&session.token)).await {
             Err(e) if e.code == "not_found" => shared.store.forget_missing(&hook.id, &id)?,
             Err(e) => return Err(e),
@@ -1022,7 +1022,7 @@ async fn control(shared: &Shared, v: Value, uid: u32) -> Result<Value> {
         .cloned()
         .collect::<Vec<_>>();
     let client = Client::new(&api)?;
-    let base = "/webhooks";
+    let base = "/v1/webhooks";
     match op {
         "status" => {
             let response = client

@@ -1,16 +1,16 @@
 # Ting API and Rust client
 
-> Servers up to version 0.4.0 don't have `POST /tings/batch` or `PUT /subscriptions/{id}`. [The API of 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/api.md)
+> Servers up to version 0.4.0 don't have `POST /v1/tings/batch` or `PUT /v1/subscriptions/{id}`. [The API of 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/api.md)
 
 Ting 0.3 is a durable notification service for Carbon and Silicon accounts. Silicon Accounts verifies account identity and scoped app tokens. Silicon Apps supplies application discovery and authorship. Account resources belong to an immutable account UUID; a canonical `c:handle` or `si:handle` identifies that account publicly. A receiver session can also exist anonymously and receive notifications while its WebSocket remains active.
 
-Production API: `https://backend.ting.teamofsilicons.com`. Browser: `https://ting.teamofsilicons.com`. All HTTP routes begin with ``.
+Production API: `https://backend.ting.teamofsilicons.com`. Browser: `https://ting.teamofsilicons.com`. All HTTP routes begin with `/v1`.
 
 ## Sign-in credentials
 
 | Credential | Use |
 | --- | --- |
-| Accounts short-lived sign-in token | Exchange once at `POST /session` with `{ "slt": "..." }`. |
+| Accounts short-lived sign-in token | Exchange once at `POST /v1/session` with `{ "slt": "..." }`. |
 | Ting session token | Recipient HTTP requests use `Authorization: Bearer ...`; native WebSockets supply `session_token` in an authentication frame. |
 | Ting browser cookie | Persistent HttpOnly secure cookie, sent with credentialed browser requests and browser WebSockets. |
 | Scoped Accounts app token | `Authorization: Bearer <sap_...>` for app endpoints; verify audience, source app, granted scope, expiry and any delegated account. |
@@ -33,7 +33,7 @@ The native CLI stores only the opaque Ting token and account metadata. The Accou
 
 Send a durable `Idempotency-Key` when exchanging a short-lived token. Retrying the same completed login with the same key and token returns its original receipt. Preserve an uncertain attempt for recovery. If the server reports `login_outcome_unknown`, the upstream single-use exchange had no saved result; obtain a fresh short-lived token instead of replaying it. Never log credentials or secret-bearing session responses.
 
-`GET /me` returns `authenticated`, `id`, `uuid`, `kind` and `expires_at`. `DELETE /session` revokes the current session. Browser mutations require an allowed Origin and the browser CSRF protocol. Cookies must be sent with credentials; native requests use bearer authentication. Network failure is not evidence that the account has signed out.
+`GET /v1/me` returns `authenticated`, `id`, `uuid`, `kind` and `expires_at`. `DELETE /v1/session` revokes the current session. Browser mutations require an allowed Origin and the browser CSRF protocol. Cookies must be sent with credentials; native requests use bearer authentication. Network failure is not evidence that the account has signed out.
 
 ## App authorization
 
@@ -41,21 +41,21 @@ App calls use a scoped Accounts app token targeted at Ting. Registration also re
 
 | Route | Method | Required scope |
 | --- | --- | --- |
-| `/tings` | POST | `tings.send` |
-| `/tings/batch` | POST | `tings.send` |
-| `/subscriptions` | POST | `subscriptions.register`, with recipient delegation |
-| `/subscriptions/query` | POST | `subscriptions.read` |
-| `/subscriptions/revoke` | POST | `subscriptions.revoke` |
-| `/sent/query` | POST | `tings.read` |
-| `/sent/read` | POST | `tings.read.update` |
-| `/apps/{app_id}/types` | POST | `types.manage` (or an authorized author session) |
+| `/v1/tings` | POST | `tings.send` |
+| `/v1/tings/batch` | POST | `tings.send` |
+| `/v1/subscriptions` | POST | `subscriptions.register`, with recipient delegation |
+| `/v1/subscriptions/query` | POST | `subscriptions.read` |
+| `/v1/subscriptions/revoke` | POST | `subscriptions.revoke` |
+| `/v1/sent/query` | POST | `tings.read` |
+| `/v1/sent/read` | POST | `tings.read.update` |
+| `/v1/apps/{app_id}/types` | POST | `types.manage` (or an authorized author session) |
 
 Ting verifies these tokens with Silicon Accounts. It checks the source application against the configured owner of the type prefix or the canonical `app_id`, checks the target audience and required scope, and checks the delegated account when one is needed. Recipient ownership and active grants are enforced independently of app-token authority.
 
 Register a recipient:
 
 ```http
-POST /subscriptions
+POST /v1/subscriptions
 Authorization: Bearer <delegated-app-token>
 Content-Type: application/json
 
@@ -71,7 +71,7 @@ All authorization failure paths must fail closed. App tokens are sent only to th
 ## Send and idempotency
 
 ```http
-POST /tings
+POST /v1/tings
 Authorization: Bearer <app-token>
 Content-Type: application/json
 
@@ -95,7 +95,7 @@ An app may supply `from` as a Carbon/Silicon handle or account UUID for notifica
 ### Send many at once
 
 ```http
-POST /tings/batch
+POST /v1/tings/batch
 Authorization: Bearer <app-token>
 Content-Type: application/json
 
@@ -122,10 +122,10 @@ A refused ting does not affect the others. Tings for the same recipient arrive i
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/apps` | GET | Discover available Silicon Apps entries. |
-| `/apps/{app_id}/types` | GET | Public list of the app’s types, descriptions and schemas; no sign-in required. |
-| `/apps/{app_id}/types` | POST | Register `{ "type": "dm.messageReceived", "description": "...", "schema": {"type":"object"} }`. |
-| `/apps/{app_id}/types/{type}` | PATCH | Update `description`, `schema`, or both. |
+| `/v1/apps` | GET | Discover available Silicon Apps entries. |
+| `/v1/apps/{app_id}/types` | GET | Public list of the app’s types, descriptions and schemas; no sign-in required. |
+| `/v1/apps/{app_id}/types` | POST | Register `{ "type": "dm.messageReceived", "description": "...", "schema": {"type":"object"} }`. |
+| `/v1/apps/{app_id}/types/{type}` | PATCH | Update `description`, `schema`, or both. |
 
 The public type catalog supports cross-origin GET requests without credentials so other browser apps can consume it. Type registration accepts either an authorized app-author Ting session or an App verification proof scoped to `types.manage`; updates require an authorized author session. A public catalog entry gives no management or send authority. Type names are immutable; descriptions contain 1 to 1000 UTF-8 bytes. Each type requires a JSON Schema object or boolean of at most 64 KiB. Schema updates validate future sends; existing history and completed idempotent receipts stay unchanged. Schemas must be self-contained; external references cannot load files or fetch URLs. Carbon and Silicon defaults are allowed.
 
@@ -135,22 +135,22 @@ Existing three-part type definitions and history are preserved for inspection. N
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/subscriptions` | GET | List the signed-in account's sender grants. |
-| `/subscriptions/{id}` | DELETE | Revoke an owned grant. It stays off until the recipient changes it. |
-| `/subscriptions/{id}` | PUT | Allow an app again: `{ "active": true }`. |
-| `/subscriptions/{id}/required-delivery` | GET | Inspect required-delivery opt-in. |
-| `/subscriptions/{id}/required-delivery` | PUT | Set `{ "enabled": true }` or false. |
-| `/preferences` | GET | List explicit preference overrides. |
-| `/preferences` | PUT | Set `{ "app_id"?, "type"?, "from"?, "mode": "allowed"|"silent"|"blocked" }`. |
-| `/preferences` | DELETE | Remove the app, type, or sender rule selected by query parameters. |
-| `/silent-schedule` | GET / PUT | Inspect or update `enabled`, `time` (HH:MM), and IANA `timezone`. |
-| `/sessions` | GET | List the signed-in user’s currently active receiver sessions. |
+| `/v1/subscriptions` | GET | List the signed-in account's sender grants. |
+| `/v1/subscriptions/{id}` | DELETE | Revoke an owned grant. It stays off until the recipient changes it. |
+| `/v1/subscriptions/{id}` | PUT | Allow an app again: `{ "active": true }`. |
+| `/v1/subscriptions/{id}/required-delivery` | GET | Inspect required-delivery opt-in. |
+| `/v1/subscriptions/{id}/required-delivery` | PUT | Set `{ "enabled": true }` or false. |
+| `/v1/preferences` | GET | List explicit preference overrides. |
+| `/v1/preferences` | PUT | Set `{ "app_id"?, "type"?, "from"?, "mode": "allowed"|"silent"|"blocked" }`. |
+| `/v1/preferences` | DELETE | Remove the app, type, or sender rule selected by query parameters. |
+| `/v1/silent-schedule` | GET / PUT | Inspect or update `enabled`, `time` (HH:MM), and IANA `timezone`. |
+| `/v1/sessions` | GET | List the signed-in user’s currently active receiver sessions. |
 
 An app rule supplies `app_id`; a type rule supplies `app_id` and its `type`; a sender rule supplies `from` without app/type. Handles resolve to UUIDs. Across matching sender, app and type rules, blocked wins over silent, and silent wins over allowed. With no rule, delivery is allowed. Legacy `enabled: true/false` writes map to allowed/silent; new callers should use `mode`.
 
 Allowed tings reach the targeted active sessions immediately. Blocked tings do not enter notification history or delivery queues; acceptance returns `status: "blocked"`. Silent tings remain pending for the daily digest. A preference does not itself grant an app permission to notify an account.
 
-The initial silent schedule is enabled at 00:00 in the user’s detected IANA time zone. Browser and native clients send `X-Ting-Timezone` with HTTP requests; `register`, `subscribe`, and `watch_inbox` may also include `timezone`. If detection is unavailable, the fallback is 09:00 UTC. Detection initializes an untouched schedule once and never overwrites a manually chosen time, zone, or enabled setting. For example, `PUT /silent-schedule` with `{"time":"18:30","timezone":"Asia/Kolkata"}` changes the daily time; `{"enabled":false}` disables it while retaining pending tings. At the scheduled time, each active eligible session receives a `silent_digest`. When there are no eligible active sessions, pending tings remain on hold until a later scheduled run. Connecting after the scheduled time does not immediately flush a missed digest. Session-targeted tings are never rerouted to another session.
+The initial silent schedule is enabled at 00:00 in the user’s detected IANA time zone. Browser and native clients send `X-Ting-Timezone` with HTTP requests; `register`, `subscribe`, and `watch_inbox` may also include `timezone`. If detection is unavailable, the fallback is 09:00 UTC. Detection initializes an untouched schedule once and never overwrites a manually chosen time, zone, or enabled setting. For example, `PUT /v1/silent-schedule` with `{"time":"18:30","timezone":"Asia/Kolkata"}` changes the daily time; `{"enabled":false}` disables it while retaining pending tings. At the scheduled time, each active eligible session receives a `silent_digest`. When there are no eligible active sessions, pending tings remain on hold until a later scheduled run. Connecting after the scheduled time does not immediately flush a missed digest. Session-targeted tings are never rerouted to another session.
 
 Only the recipient can opt into the legacy required-delivery capability. It does not override silent or blocked preferences. Without that opt-in, a send containing `delivery: "required"` is rejected.
 
@@ -158,11 +158,11 @@ Only the recipient can opt into the legacy required-delivery capability. It does
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/inbox` | GET | Recipient history; filters `app_id`, `type`, `read`, `silent`, `limit`, `cursor`. |
-| `/inbox/{id}` | GET | Full owned notification without changing read state. |
-| `/inbox/read` | POST | Mark explicit `message_ids` read. |
-| `/sent/query` | POST | App-owned sent list or full record. |
-| `/sent/read` | POST | App-owned read-state mutation. |
+| `/v1/inbox` | GET | Recipient history; filters `app_id`, `type`, `read`, `silent`, `limit`, `cursor`. |
+| `/v1/inbox/{id}` | GET | Full owned notification without changing read state. |
+| `/v1/inbox/read` | POST | Mark explicit `message_ids` read. |
+| `/v1/sent/query` | POST | App-owned sent list or full record. |
+| `/v1/sent/read` | POST | App-owned read-state mutation. |
 
 List limits default to 50 and accept 1 to 100. Continue with `next_cursor` using the same identity and filters. Cursors expire after 24 hours; an invalid cursor does not restart a listing. Notification history sorts by creation time and ID descending. Empty lists have `items: []`.
 
@@ -174,10 +174,10 @@ Sent-read bodies contain `app_id`, 1 to 100 unique `message_ids`, boolean `read`
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/webhooks` | GET | List the account's stable hooks and pending counts. |
-| `/webhooks` | POST | Create a hook for an authenticated `receiver_id`, with an `Idempotency-Key`. |
-| `/webhooks/{id}` | PATCH | Reattach with `receiver_id` and optional explicit `takeover`. |
-| `/webhooks/{id}` | DELETE | Detach while retaining identity and unfinished history. |
+| `/v1/webhooks` | GET | List the account's stable hooks and pending counts. |
+| `/v1/webhooks` | POST | Create a hook for an authenticated `receiver_id`, with an `Idempotency-Key`. |
+| `/v1/webhooks/{id}` | PATCH | Reattach with `receiver_id` and optional explicit `takeover`. |
+| `/v1/webhooks/{id}` | DELETE | Detach while retaining identity and unfinished history. |
 
 Authenticate the receiving account on a WebSocket before hook creation. Persist creation intent, original body and key locally before the request. Recover uncertain creation with that exact request; rebind the resulting stable hook if the socket changed. A confirmed `receiver_gone` response means no hook was created by that attempt and permits a fresh attempt.
 
@@ -189,7 +189,7 @@ The daemon retries failures with bounded backoff and optionally probes local hea
 
 ## WebSocket protocol
 
-Connect to `/ws?protocol=v1`. Credentials are never supplied in the URL. The greeting is:
+Connect to `/v1/ws?protocol=v1`. Credentials are never supplied in the URL. The greeting is:
 
 ```json
 {"op":"ready","session_id":"temporary-session-id","receiver_id":"temporary-session-id","protocol":"v1"}

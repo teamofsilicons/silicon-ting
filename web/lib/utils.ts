@@ -1,5 +1,5 @@
 export const enc = encodeURIComponent;
-export const apiPath = (path: string) => `/${path}`;
+export const apiPath = (path: string) => `/v1/${path}`;
 export function query(values: Record<string, string | number | boolean | undefined | null>) {
   const result = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) if (value !== undefined && value !== null && value !== '') result.set(key, String(value));

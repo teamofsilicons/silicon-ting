@@ -345,7 +345,7 @@ impl Auth {
         // Ting needs identity only; no rotation means a lost refresh response cannot end a session.
         let value = self
             .upstream(
-                self.request(reqwest::Method::POST, "/oauth/introspect")
+                self.request(reqwest::Method::POST, "/v1/oauth/introspect")
                     .form(&[("token", &s.refresh)]),
             )
             .await?;
@@ -587,7 +587,7 @@ impl Auth {
         let started = now();
         let value = self
             .upstream(
-                self.request(reqwest::Method::POST, "/oauth/token")
+                self.request(reqwest::Method::POST, "/v1/oauth/token")
                     .header("Idempotency-Key", key)
                     .form(form),
             )
@@ -652,7 +652,7 @@ impl Auth {
             let s: Session = self.open(id, &bytes)?;
             // Without a key. `retry_revocations` repeats it.
             self.upstream_once(
-                self.request(reqwest::Method::POST, "/oauth/revoke")
+                self.request(reqwest::Method::POST, "/v1/oauth/revoke")
                     .form(&[("token", &s.refresh)]),
             )
             .await?;
@@ -684,9 +684,9 @@ impl Auth {
     }
     pub async fn resolve_account(&self, account: &str) -> Result<String> {
         let path = if uuid::Uuid::parse_str(account).is_ok() {
-            format!("/accounts/{account}")
+            format!("/v1/accounts/{account}")
         } else if v::actor_kind(account).is_some() {
-            format!("/accounts/by-id/{account}")
+            format!("/v1/accounts/by-id/{account}")
         } else {
             return Err(Error::invalid("Use an account UUID or c:/si: identity."));
         };
@@ -707,7 +707,7 @@ impl Auth {
             let value = self
                 .upstream(
                     self.http
-                        .get(format!("{}/apps", self.apps_url))
+                        .get(format!("{}/v1/apps", self.apps_url))
                         .query(&[("limit", 100u64), ("offset", offset)]),
                 )
                 .await?;
@@ -741,7 +741,7 @@ impl Auth {
             let value = self
                 .upstream(
                     self.http
-                        .get(format!("{}/apps/{app}/authors", self.apps_url)),
+                        .get(format!("{}/v1/apps/{app}/authors", self.apps_url)),
                 )
                 .await?;
             if !value["items"]
@@ -762,18 +762,18 @@ impl Auth {
             .ok_or_else(forbidden)?;
         let value = self
             .upstream(
-                self.request(reqwest::Method::POST, "/proofs/verify")
+                self.request(reqwest::Method::POST, "/v1/proofs/verify")
                     .json(&json!({"proof_token":token})),
             )
             .await?;
         let scope = match path {
-            "/tings" | "/tings/batch" => "tings.send",
-            "/subscriptions" => "subscriptions.register",
-            "/subscriptions/query" => "subscriptions.read",
-            "/subscriptions/revoke" => "subscriptions.revoke",
-            "/sent/query" => "tings.read",
-            "/sent/read" => "tings.read.update",
-            "/app-types/register" => "types.manage",
+            "/v1/tings" | "/v1/tings/batch" => "tings.send",
+            "/v1/subscriptions" => "subscriptions.register",
+            "/v1/subscriptions/query" => "subscriptions.read",
+            "/v1/subscriptions/revoke" => "subscriptions.revoke",
+            "/v1/sent/query" => "tings.read",
+            "/v1/sent/read" => "tings.read.update",
+            "/v1/app-types/register" => "types.manage",
             _ => return Err(forbidden()),
         };
         if value["valid"] != true

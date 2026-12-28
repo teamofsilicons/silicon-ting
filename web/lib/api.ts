@@ -33,7 +33,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, heade
   let result;
   try { result = await response.json(); }
   catch { throw new ApiError(503, 'invalid_response', 'The service returned an unreadable response.', 'Please try again in a moment.'); }
-  if (response.status === 401 && generation === sessionGeneration && !(path === '/session' && method === 'POST')) window.dispatchEvent(new Event('ting:session-expired'));
+  if (response.status === 401 && generation === sessionGeneration && !(path === '/v1/session' && method === 'POST')) window.dispatchEvent(new Event('ting:session-expired'));
   if (!response.ok) throw new ApiError(response.status, result.error?.code || 'request_failed', result.error?.message || 'This request could not be completed.', result.error?.hint);
   return result as T;
 }

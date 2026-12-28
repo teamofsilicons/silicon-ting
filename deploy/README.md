@@ -51,14 +51,14 @@ The deploy script resolves the existing `silicon-ting-production` CloudFormation
 
 Configure the Ting app secret and Accounts webhook secret. Addresses need no settings in production, because the defaults are ours; see [Addresses](#addresses). Preserve the existing encryption key and storage path. Take a consistent backup before changing the backend. The previous identity system has no trusted immutable mapping to Silicon Accounts UUIDs. Its notification history, receipts and grants remain in `legacy_*` archive tables, while new account data uses UUIDs. Those historical notifications are preserved but not automatically exposed to matching display handles. Rebinding history requires an authoritative identity migration map; ordinary sign-in cannot claim it.
 
-Register the callback `https://backend.ting.teamofsilicons.com/session/callback`. Set the webhook to `https://backend.ting.teamofsilicons.com/accounts/webhook`. Deploy the backend before the frontend so both use the same sign-in contract. See [Accounts integration](../udd/accounts.md).
+Register the callback `https://backend.ting.teamofsilicons.com/v1/session/callback`. Set the webhook to `https://backend.ting.teamofsilicons.com/v1/accounts/webhook`. Deploy the backend before the frontend so both use the same sign-in contract. See [Accounts integration](../udd/accounts.md).
 
 ## Addresses
 
 | Address | Runs on | Serves |
 | --- | --- | --- |
 | `ting.teamofsilicons.com` | Vercel | Pages, installers and documentation, from `web` |
-| `backend.ting.teamofsilicons.com` | This stack | `` and `/healthz`, and nothing else |
+| `backend.ting.teamofsilicons.com` | This stack | `/v1` and `/healthz`, and nothing else |
 
 The server chooses each address from its flag, its environment variable, the saved setting (`ting config set`), then the default:
 
