@@ -307,14 +307,15 @@ async fn ready(State(app): State<Shared>) -> Response {
     };
     response(status, json!({"status":text,"service":"ting"}))
 }
+/// The program runs. It asks nobody.
+async fn alive() -> Json<Value> {
+    Json(json!({"status":"ok","service":"ting","version":env!("CARGO_PKG_VERSION")}))
+}
 fn router(app: Shared) -> Router {
     Router::new()
-        .route(
-            "/healthz",
-            get(|| async {
-                Json(json!({"status":"ok","service":"ting","version":env!("CARGO_PKG_VERSION")}))
-            }),
-        )
+        .route("/healthz", get(alive))
+        // The same answer for people and tools. No counts: it is public.
+        .route("/health", get(alive))
         .route("/readyz", get(ready))
         .route("/v1/ws", get(upgrade))
         .route("/v1/{*path}", any(http))

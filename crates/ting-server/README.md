@@ -54,7 +54,7 @@ There is no OpenAPI file. [api.md](../../udd/api.md) is the full contract.
 
 | Address | Does |
 | --- | --- |
-| `GET /healthz` | Says that the server runs, and its version |
+| `GET /healthz`, `GET /health` | Says that the server runs, and its version |
 | `GET /readyz` | 200 if this copy reaches the database and is not stopping, otherwise 503 |
 | `GET /v1/accounts` | Public facts for clients, such as the app ID and which Accounts this server uses |
 | `GET /v1/session/login`, `GET /v1/session/callback` | Browser sign-in through Accounts |

@@ -16,6 +16,7 @@ NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
 ROUTES = {
     "GET /healthz": {**PUBLIC, WRONG: "takes no input"},
+    "GET /health": {**PUBLIC, WRONG: "takes no input"},
     "GET /readyz": {**PUBLIC, WRONG: "takes no input"},
     "GET /v1/accounts": {**PUBLIC, WRONG: "takes no input"},
     "POST /v1/accounts/webhook": {OTHER: "has one sender, Accounts"},
@@ -94,6 +95,8 @@ def nobody(route, method, path, body=None):
 def without_sign_in():
     print("Open addresses and browsers", flush=True)
     check(case("GET /healthz", NORMAL, go("GET", "/healthz"), 200)["status"] == "ok", "health")
+    if "old" not in sys.argv:
+        check(set(case("GET /health", NORMAL, go("GET", "/health"), 200)) == {"status", "service", "version"}, "health says nothing else")
     if "old" not in sys.argv:
         case("GET /readyz", NORMAL, go("GET", "/readyz"), 200)
     else:
