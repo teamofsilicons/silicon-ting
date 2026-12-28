@@ -29,7 +29,7 @@ A successful session exchange returns:
 }
 ```
 
-The native CLI stores only the opaque Ting token and account metadata. The Accounts refresh credential stays encrypted on the backend and is checked with Accounts introspection. This preserves the same Ting session up to its actual expiry without rotating credentials; closing a browser, CLI or daemon does not end it. Explicit logout or revoked authority ends it earlier.
+The native CLI stores only the opaque Ting token and account metadata. The Accounts refresh credential stays encrypted on the backend and is checked with Accounts introspection, at most every three minutes and again after a sign-out. This preserves the same Ting session up to its actual expiry without rotating credentials; closing a browser, CLI or daemon does not end it. Explicit logout or revoked authority ends it earlier.
 
 Send a durable `Idempotency-Key`, 16 to 200 visible ASCII characters, when exchanging a short-lived token. Retrying the same completed login with the same key and token returns its original receipt. Preserve an uncertain attempt for recovery. If the server reports `login_outcome_unknown`, the upstream single-use exchange had no saved result; obtain a fresh short-lived token instead of replaying it. Never log credentials or secret-bearing session responses.
 

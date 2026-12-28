@@ -20,7 +20,8 @@ It compares every row and leaves the old files as they are. Keep the same `TING_
 - If the connection to Accounts or Apps breaks before an answer, for example because Accounts restarts, the server asks once more before it answers 503.
 - `/readyz` says whether a copy can work. `/health` gives the same answer as `/healthz`, which stays as it is.
 - **The address settings have new names**, and the server refuses to start while an old one is set, such as `TING_ACCOUNTS_URL`. [Settings](../../crates/ting-server/README.md#settings-and-addresses)
-- For its calls to Accounts and Apps, the server now also trusts the certificate authorities of its computer.
+- For its calls to Accounts and Apps, the server now also trusts the certificate authorities of its computer. If you set `SSL_CERT_FILE`, the file must cover your Accounts.
+- **The server asks Accounts about a sign-in at most every 3 minutes**, no longer for each request. A sign-out at Accounts still counts at once if your Accounts can announce it, and within 3 minutes otherwise.
 
 ## For apps
 
