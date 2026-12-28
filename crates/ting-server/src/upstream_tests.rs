@@ -140,6 +140,7 @@ async fn a_timeout_and_a_refused_connection_are_not_broken_connections() {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", silent.local_addr().unwrap());
     let http = reqwest::Client::builder()
+        .use_preconfigured_tls(ting_client::tls::config())
         .timeout(Duration::from_millis(200))
         .build()
         .unwrap();

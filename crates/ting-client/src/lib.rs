@@ -1,4 +1,6 @@
 pub mod endpoints;
+#[doc(hidden)]
+pub mod tls;
 pub mod websocket;
 #[cfg(windows)]
 pub mod windows;
@@ -281,6 +283,7 @@ impl Client {
         Ok(Self {
             origin: api_origin(origin)?,
             http: reqwest::Client::builder()
+                .use_preconfigured_tls(tls::config())
                 .timeout(Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{Notify, RwLock, mpsc, oneshot},
 };
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::{Connector, connect_async_tls_with_config, tungstenite::Message};
 #[cfg(unix)]
 type LocalStream = tokio::net::UnixStream;
 #[cfg(windows)]
@@ -622,7 +622,9 @@ async fn socket_loop(shared: Shared, mut rx: mpsc::Receiver<SocketCommand>) {
             api.replacen("https://", "wss://", 1)
                 .replacen("http://", "ws://", 1)
         );
-        let connection = tokio::time::timeout(Duration::from_secs(10), connect_async(&url)).await;
+        let tls = Connector::Rustls(ting_client::tls::config_with_system_roots().into());
+        let connect = connect_async_tls_with_config(&url, None, false, Some(tls));
+        let connection = tokio::time::timeout(Duration::from_secs(10), connect).await;
         let Ok(Ok((mut ws, _))) = connection else {
             if let Some(c) = first {
                 let _ = c.reply.send(Err(Error::network()));
@@ -770,6 +772,7 @@ async fn forward(shared: Shared, hook: Hook) -> Result<()> {
         return Ok(());
     }
     let http = reqwest::Client::builder()
+        .use_preconfigured_tls(ting_client::tls::config())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()

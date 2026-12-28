@@ -34,7 +34,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 
@@ -118,9 +118,11 @@ impl WebSocket {
             let config = WebSocketConfig::default()
                 .max_message_size(Some(FRAME_LIMIT))
                 .max_frame_size(Some(FRAME_LIMIT));
-            let (mut socket, _) = connect_async_with_config(url, Some(config), false)
-                .await
-                .map_err(|_| Error::network())?;
+            let tls = Connector::Rustls(crate::tls::config_with_system_roots().into());
+            let (mut socket, _) =
+                connect_async_tls_with_config(url, Some(config), false, Some(tls))
+                    .await
+                    .map_err(|_| Error::network())?;
             let ready = read_json(&mut socket).await?;
             if ready["op"] != "ready" || ready["protocol"] != "v1" {
                 return Err(protocol_error());

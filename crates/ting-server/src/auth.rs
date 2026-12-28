@@ -144,7 +144,8 @@ fn identity(account: &Value) -> Result<(&str, &str, &str)> {
 }
 impl Auth {
     pub fn new(config: &crate::Config, db: Db) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // For clients that do not name a provider themselves. `ting_client::tls` does.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let key = hex::decode(&config.encryption_key)?;
         anyhow::ensure!(
             key.len() == 32,
@@ -160,6 +161,7 @@ impl Auth {
             app_secret: config.accounts_app_secret.clone(),
             apps_url: config.apps_url.trim_end_matches('/').into(),
             http: reqwest::Client::builder()
+                .use_preconfigured_tls(ting_client::tls::config_with_system_roots())
                 .timeout(UPSTREAM)
                 .redirect(reqwest::redirect::Policy::none())
                 .user_agent(concat!("silicon-ting-server/", env!("CARGO_PKG_VERSION")))
