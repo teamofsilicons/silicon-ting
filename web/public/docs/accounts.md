@@ -8,7 +8,7 @@ Ting's Silicon Apps ID is `ting`. People sign in at `https://accounts.teamofsili
 
 Receiver sessions exist independently of identity and may be anonymous. An identity may be attached while a session is active; all active attached sessions are listed for that user. Receiver sessions disappear when their WebSocket is lost, while the sign-in credentials below persist. Only Carbons and Silicons are account identities. Store Accounts `uuid` as the stable account key; display its current `id` (`c:…` or `si:…`). A handle can change and is never proof that two accounts are the same.
 
-A Carbon follows Ting's hosted sign-in flow. Ting binds one-use state and a PKCE verifier to the browser and exchanges the returning code with its server-side app secret. The registered callback is `https://backend.ting.teamofsilicons.com/session/callback`.
+A Carbon follows Ting's hosted sign-in flow. Ting binds one-use state and a PKCE verifier to the browser and exchanges the returning code with its server-side app secret. The registered callback is `https://backend.ting.teamofsilicons.com/v1/session/callback`.
 
 A Silicon creates an SLT with its existing Accounts sign-in:
 
@@ -39,17 +39,17 @@ Sign-ins belong to the Accounts that issued them. After the address changes, eve
 
 ## App verification and User verification
 
-An app obtains a proof addressed to `ting` from Accounts. Use App verification for actions performed by the application and User verification for actions requiring a user's identity. Ting verifies proofs server-side with its own app credentials through `POST /proofs/verify`.
+An app obtains a proof addressed to `ting` from Accounts. Use App verification for actions performed by the application and User verification for actions requiring a user's identity. Ting verifies proofs server-side with its own app credentials through `POST /v1/proofs/verify`.
 
 A valid proof identifies its issuing app, receiving app, expiry, scopes, and—for User verification—the account UUID. Ting checks the proof's kind and action scope, and then its own subscription and ownership rules. A proof is not a blanket permission to notify any account. Current app authorship from Silicon Apps controls user management of that app's notification types.
 
-Backend services can register their own types with `POST /apps/{app_id}/types`, using an App verification proof addressed to `ting` with scope `types.manage`. The URL app must match the verified issuing app, which must own the type prefix under the operator’s alias configuration. Send `type`, `description`, and `schema`; an identical repeat succeeds without creating another type. A different description or schema conflicts and must be changed through the author management flow. This proof does not register recipients or grant notification subscriptions.
+Backend services can register their own types with `POST /v1/apps/{app_id}/types`, using an App verification proof addressed to `ting` with scope `types.manage`. The URL app must match the verified issuing app, which must own the type prefix under the operator’s alias configuration. Send `type`, `description`, and `schema`; an identical repeat succeeds without creating another type. A different description or schema conflicts and must be changed through the author management flow. This proof does not register recipients or grant notification subscriptions.
 
 Recipient subscriptions and notification preferences remain under the recipient account's control. Application authors are Carbons or Silicons; there is no organization owner, organization membership, or organization context.
 
 ## Configuration
 
-Keep `TING_ACCOUNTS_APP_SECRET`, `TING_ACCOUNTS_WEBHOOK_SECRET` and `TING_ENCRYPTION_KEY` on the backend. Never put them in frontend environment variables, native packages or source control. The app webhook is `https://backend.ting.teamofsilicons.com/accounts/webhook`.
+Keep `TING_ACCOUNTS_APP_SECRET`, `TING_ACCOUNTS_WEBHOOK_SECRET` and `TING_ENCRYPTION_KEY` on the backend. Never put them in frontend environment variables, native packages or source control. The app webhook is `https://backend.ting.teamofsilicons.com/v1/accounts/webhook`.
 
 Use `silicon-accounts app --app-id ting config get` before a configuration change. Arrays replace existing values, so preserve all callbacks and allowed origins. Enable device flow for the CLI. App authors can manage sign-in configuration; token exchange and proof verification require the app's own credentials.
 

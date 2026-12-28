@@ -386,8 +386,8 @@ fn router(app: Shared) -> Router {
             }),
         )
         .route("/readyz", get(ready))
-        .route("/ws", get(upgrade))
-        .route("/{*path}", any(http))
+        .route("/v1/ws", get(upgrade))
+        .route("/v1/{*path}", any(http))
         .fallback(|| async { Error::not_found() })
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), request_id))
@@ -408,7 +408,7 @@ async fn request_id(
     let public_catalog = request
         .uri()
         .path()
-        .strip_prefix("/apps/")
+        .strip_prefix("/v1/apps/")
         .and_then(|path| path.strip_suffix("/types"))
         .is_some_and(v::app_id)
         && (request.method() == Method::GET
@@ -713,7 +713,7 @@ async fn http(
         ]
         .contains(&path.as_str())
     {
-        return app_call(&app, &headers, &format!("/{path}"), &bytes, &b)
+        return app_call(&app, &headers, &format!("/v1/{path}"), &bytes, &b)
             .await
             .map(|(s, v)| response(s, v));
     }
@@ -746,7 +746,7 @@ async fn http(
     {
         let authority = app
             .auth
-            .app_authority(&headers, "/app-types/register", &bytes, &b)
+            .app_authority(&headers, "/v1/app-types/register", &bytes, &b)
             .await?;
         let (status, body) = transaction!(app.db, |tx| {
             app.auth.check_app(&authority)?;
@@ -1002,7 +1002,7 @@ pub async fn app_call(
     bytes: &[u8],
     b: &Value,
 ) -> Result<(u16, Value)> {
-    if path == "/tings/batch" {
+    if path == "/v1/tings/batch" {
         return send_many(app, headers, path, bytes, b).await;
     }
     v::filters(b)?;
@@ -1014,7 +1014,7 @@ pub async fn app_call(
         body["from"] = app.auth.resolve_account(sender).await?.into();
     }
     let b = &body;
-    if path == "/subscriptions" {
+    if path == "/v1/subscriptions" {
         let proof = app.auth.proof(headers, path, bytes).await?;
         return transaction!(app.db, |tx| {
             app.auth.check_proof(&proof)?;
@@ -1114,8 +1114,8 @@ async fn from_app(
 ) -> Result<(u16, Value)> {
     let (store, ctx) = (&app.store, p.context.as_str());
     match path {
-        "/tings" => store.send(tx, p, b).await,
-        "/subscriptions/query" => {
+        "/v1/tings" => store.send(tx, p, b).await,
+        "/v1/subscriptions/query" => {
             v::fields(b, &["app_id", "for", "limit", "cursor"], &["app_id"])?;
             proof_app(p, b)?;
             let rows = store
@@ -1124,7 +1124,7 @@ async fn from_app(
             let binding = format!("{ctx}:{}:subscriptions", p.app_id);
             Ok((200, store.page(tx, rows, &binding, b, false).await?))
         }
-        "/subscriptions/revoke" => {
+        "/v1/subscriptions/revoke" => {
             v::fields(b, &["app_id", "id"], &["id"])?;
             if b.get("app_id").is_some() {
                 proof_app(p, b)?;
@@ -1137,7 +1137,7 @@ async fn from_app(
                 .await?;
             Ok((200, out))
         }
-        "/sent/read" => {
+        "/v1/sent/read" => {
             let (out, owners) = store.sent_read(tx, p, b).await?;
             for (recipient, expired) in owners {
                 if expired {
@@ -1149,7 +1149,7 @@ async fn from_app(
             }
             Ok((200, out))
         }
-        "/sent/query" => {
+        "/v1/sent/query" => {
             proof_app(p, b)?;
             let binding = format!("{ctx}:{}:sent", p.app_id);
             if b.get("id").is_some() {
@@ -1244,7 +1244,7 @@ async fn browser_login(app: &App, f: &Value) -> Result<Response> {
         .store
         .login_attempt(&app.db, &serde_json::to_string(&attempt)?)
         .await?;
-    let callback = format!("{}/session/callback", app.config.public_origin);
+    let callback = format!("{}/v1/session/callback", app.config.public_origin);
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest(attempt.verifier.as_bytes()));
     target
@@ -1264,7 +1264,7 @@ async fn browser_login(app: &App, f: &Value) -> Result<Response> {
     r.headers_mut().insert(
         "Set-Cookie",
         HeaderValue::from_str(&format!(
-            "ting_login={state}; Path=/session; HttpOnly; Secure; SameSite=Lax; Max-Age=600"
+            "ting_login={state}; Path=/v1/session; HttpOnly; Secure; SameSite=Lax; Max-Age=600"
         ))
         .unwrap(),
     );
@@ -1301,7 +1301,7 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
         .login_code(
             v::string(f, "code", 8192)?,
             state,
-            &format!("{}/session/callback", app.config.public_origin),
+            &format!("{}/v1/session/callback", app.config.public_origin),
             &attempt.verifier,
         )
         .await?;
@@ -1321,7 +1321,7 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
     r.headers_mut().append(
         "Set-Cookie",
         HeaderValue::from_static(
-            "ting_login=; Path=/session; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+            "ting_login=; Path=/v1/session; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
         ),
     );
     r.headers_mut()

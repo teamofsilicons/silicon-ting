@@ -20,9 +20,9 @@ Ting's own screens live in `components/ting/`, the routes in `app/`, and the fra
 
 ## How it works
 
-1. `app/layout.tsx` puts `WorkspaceProvider` from `components/ting/workspace.tsx` around every page. It asks `GET /me` who is signed in.
+1. `app/layout.tsx` puts `WorkspaceProvider` from `components/ting/workspace.tsx` around every page. It asks `GET /v1/me` who is signed in.
 2. Each page in `app/` shows one screen from `components/ting/`. Screens load their lists with `lib/use-list.ts`, which calls the backend at its own address through `lib/api.ts`.
-3. While somebody is signed in, `workspace.tsx` keeps a WebSocket to the backend, `/ws`. A message on it means that something changed, and the inbox loads again. After a lost connection it tries again by itself.
+3. While somebody is signed in, `workspace.tsx` keeps a WebSocket to the backend, `/v1/ws`. A message on it means that something changed, and the inbox loads again. After a lost connection it tries again by itself.
 4. Sign-in opens a small window with `lib/accounts-popup.ts`. If the browser blocks it, the whole page goes to sign-in and comes back.
 
 ## Run and test

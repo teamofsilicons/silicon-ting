@@ -26,14 +26,14 @@ A request goes through these steps:
 3. `auth.rs` asks Accounts who is calling. People and Silicons send a Ting session (`ting_…`, or the browser cookie). Apps send a proof from Accounts (`sap_…`) that is meant for Ting and names the action.
 4. `store.rs` does the work in one database transaction. Nothing asks Accounts or Apps while a transaction is open.
 
-Sending is `POST /tings`, handled by `Store::send`:
+Sending is `POST /v1/tings`, handled by `Store::send`:
 
 1. The app must own the notification type, and `data` must match the type's JSON Schema.
 2. The recipient must have subscribed to the app.
 3. The recipient's preferences decide: `allowed` is delivered now, `silent` waits for the daily digest, `blocked` is not stored. The strictest rule for the app, type or sender wins.
 4. The answer is saved with the request's `key` for 14 days, so sending the same request again gives the same answer and no second notification.
 
-`ws.rs` runs the live connections at `/ws`. It checks each sign-in again every 30 seconds, and drops a connection that misses a ping, sent every 5 seconds.
+`ws.rs` runs the live connections at `/v1/ws`. It checks each sign-in again every 30 seconds, and drops a connection that misses a ping, sent every 5 seconds.
 
 ### Several copies
 
@@ -56,18 +56,18 @@ There is no OpenAPI file. [api.md](../../udd/api.md) is the full contract.
 | --- | --- |
 | `GET /healthz` | Says that the server runs, and its version |
 | `GET /readyz` | 200 if this copy reaches the database and is not stopping, otherwise 503 |
-| `GET /accounts` | Public facts for clients, such as the app ID and which Accounts this server uses |
-| `GET /session/login`, `GET /session/callback` | Browser sign-in through Accounts |
-| `POST` or `DELETE /session` | Sign in with a short-lived token, sign out |
-| `GET /me` | Who is signed in |
-| `/apps`, `/apps/{app}/types` | Apps and their notification types. Reading the types is public |
-| `/subscriptions` | Which apps may notify you |
-| `/inbox` | Read notifications and mark them as read |
-| `/preferences`, `/silent-schedule` | Delivery rules and the daily digest |
-| `/webhooks`, `/sessions` | Your webhook registrations and live receivers. URLs of webhooks never reach the server |
-| `POST /tings`, `POST /sent/query`, `POST /sent/read` | For apps: send, and look at what was sent |
-| `GET /ws` | Live connection: `register`, `subscribe`, `watch_inbox`, `ack`, `unsubscribe`, `send` |
-| `POST /accounts/webhook` | Signed events from Accounts |
+| `GET /v1/accounts` | Public facts for clients, such as the app ID and which Accounts this server uses |
+| `GET /v1/session/login`, `GET /v1/session/callback` | Browser sign-in through Accounts |
+| `POST` or `DELETE /v1/session` | Sign in with a short-lived token, sign out |
+| `GET /v1/me` | Who is signed in |
+| `/v1/apps`, `/v1/apps/{app}/types` | Apps and their notification types. Reading the types is public |
+| `/v1/subscriptions` | Which apps may notify you |
+| `/v1/inbox` | Read notifications and mark them as read |
+| `/v1/preferences`, `/v1/silent-schedule` | Delivery rules and the daily digest |
+| `/v1/webhooks`, `/v1/sessions` | Your webhook registrations and live receivers. URLs of webhooks never reach the server |
+| `POST /v1/tings`, `POST /v1/sent/query`, `POST /v1/sent/read` | For apps: send, and look at what was sent |
+| `GET /v1/ws` | Live connection: `register`, `subscribe`, `watch_inbox`, `ack`, `unsubscribe`, `send` |
+| `POST /v1/accounts/webhook` | Signed events from Accounts |
 
 ## Run and test
 

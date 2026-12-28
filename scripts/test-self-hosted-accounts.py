@@ -58,7 +58,7 @@ class Accounts:
                 outer.requests.append((self.command, url.path, raw))
                 if url.path == "/.well-known/openid-configuration":
                     return self.answer({"issuer": outer.page, "authorization_endpoint": f"{outer.page}/authorize",
-                                        "token_endpoint": f"{outer.url}/oauth/token"})
+                                        "token_endpoint": f"{outer.url}/v1/oauth/token"})
                 if url.path == "/authorize":  # A person who is already signed in.
                     sent = dict(urllib.parse.parse_qsl(url.query))
                     back = urllib.parse.urlencode({"code": "code_" + os.urandom(8).hex(), "state": sent["state"]})
@@ -66,19 +66,19 @@ class Accounts:
                 expected = "Basic " + base64.b64encode(f"ting:{SECRET}".encode()).decode()
                 if self.headers.get("Authorization") != expected:
                     return self.answer({"error": "invalid_client"}, 401)
-                if url.path == "/oauth/token":
+                if url.path == "/v1/oauth/token":
                     return self.answer({"account": ALICE, "refresh_token": "sar_" + os.urandom(8).hex(), "refresh_token_expires_at": later()})
-                if url.path == "/oauth/introspect":
+                if url.path == "/v1/oauth/introspect":
                     return self.answer({"active": True, "iss": outer.page, "sub": ALICE["uuid"], "aud": "ting", "kind": "carbon",
                                         "token_type": "refresh_token", "exp": int(time.time()) + 3600, "id": "c:alice"})
-                if url.path == "/oauth/revoke":
+                if url.path == "/v1/oauth/revoke":
                     return self.answer({})
-                if url.path == "/proofs/verify":
+                if url.path == "/v1/proofs/verify":
                     user = json.loads(raw)["proof_token"] == "sap_user"
                     return self.answer({"valid": True, "kind": "user_verification" if user else "app_verification", "user": ALICE,
                                         "issuing_app": {"app_id": "demo"}, "receiving_app": {"app_id": "ting"}, "expires_at": later(),
                                         "scopes": ["types.manage", "tings.send", "subscriptions.register"]})
-                if url.path.startswith("/accounts/"):
+                if url.path.startswith("/v1/accounts/"):
                     return self.answer(ALICE)
                 return self.answer({}, 404)
 
@@ -157,7 +157,7 @@ def main():
             saved = ting.cli("config", "set", "accounts-backend-url", company.url)
             assert (saved["url"], saved["source"]) == (company.url, "saved")
             ting.start()
-            info = json.load(urllib.request.urlopen(f"{ting.url}/accounts"))
+            info = json.load(urllib.request.urlopen(f"{ting.url}/v1/accounts"))
             assert info["accounts_backend_url"] == ting.cli("accounts")["accounts_backend_url"] == company.url
             print("ok  one saved setting moves the server and the command")
 
@@ -165,10 +165,10 @@ def main():
             assert ting.cli("login", "status")["authenticated"] is True
             print("ok  CLI sign-in with a token from the company's Accounts")
 
-            page, cookies = location(f"{ting.url}/session/login?next=/preferences")
+            page, cookies = location(f"{ting.url}/v1/session/login?next=/preferences")
             assert page.startswith(f"{company.page}/authorize?") and "code_challenge=" in page
             back, _ = location(page)
-            assert back.startswith(f"{ting.url}/session/callback?")
+            assert back.startswith(f"{ting.url}/v1/session/callback?")
             done, cookies = location(back, cookies[0].split(";")[0])
             assert done == "https://ting.teamofsilicons.com/preferences" and cookies[0].startswith("ting_session=ting_")
             print("ok  browser sign-in opens the page that Accounts publishes")
@@ -196,7 +196,7 @@ def main():
             assert not any("slt_company_2" in raw for _, _, raw in company.requests)
             session = json.loads((ting.home / ".ting/session.json").read_text())["token"]
             ting.start(*flag)
-            asked = urllib.request.Request(f"{ting.url}/me", headers={"Authorization": f"Bearer {session}"})
+            asked = urllib.request.Request(f"{ting.url}/v1/me", headers={"Authorization": f"Bearer {session}"})
             try:
                 raise AssertionError(urllib.request.urlopen(asked))
             except urllib.error.HTTPError as refused:
