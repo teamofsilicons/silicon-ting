@@ -96,7 +96,7 @@ def without_sign_in():
     print("Open addresses and browsers", flush=True)
     check(case("GET /healthz", NORMAL, go("GET", "/healthz"), 200)["status"] == "ok", "health")
     if "old" not in sys.argv:
-        check(set(case("GET /health", NORMAL, go("GET", "/health"), 200)) == {"status", "service", "version"}, "health says nothing else")
+        check(set(case("GET /health", NORMAL, go("GET", "/health"), 200).body) == {"status", "service", "version"}, "health says nothing else")
     if "old" not in sys.argv:
         case("GET /readyz", NORMAL, go("GET", "/readyz"), 200)
     else:
