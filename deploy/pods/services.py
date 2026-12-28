@@ -1,10 +1,12 @@
 """Stand-ins for Silicon Accounts and Silicon Apps, with made-up people. They speak HTTPS with a throwaway certificate.
 
 Tokens say themselves what they stand for (ting_test.py makes them), so nothing has to be prepared here:
-a `wait` inside a token makes the answer slow, and /_down makes everything fail for a while.
+a `wait` inside a token makes the answer slow, /_down makes everything fail for a while, and /_sign_out ends
+all sign-ins of a person at Accounts, which says so in its feed of sign-outs.
 """
 import base64
 import json
+import queue
 import socket
 import ssl
 import subprocess
@@ -19,7 +21,7 @@ from ting_test import AUTHORS, PEOPLE, uid
 # The last two are what the server with SQLite calls.
 HOSTS = ["backend.accounts.teamofsilicons.com", "backend.apps.teamofsilicons.com", "accounts.teamofsilicons.com", "apps.teamofsilicons.com"]
 BASIC = "Basic " + base64.b64encode(b"ting:made-up-app-secret").decode()
-used, ended, seen = set(), set(), {}
+used, ended, seen, issued, feeds = set(), set(), {}, {}, []
 down = threading.Event()
 lock = threading.Lock()
 
@@ -56,12 +58,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def sign_outs(self):
+        """The feed: it stays open until Accounts is down or the caller goes away."""
+        mine = queue.Queue()
+        with lock:
+            feeds.append(mine)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        event = "event: ready\ndata: {}\n\n"
+        try:
+            while not down.is_set():
+                self.wfile.write(event.encode())
+                try:
+                    event = mine.get(timeout=1)
+                except queue.Empty:
+                    event = ": heartbeat\n\n"
+        finally:
+            with lock:
+                feeds.remove(mine)
+
     def handle_any(self):
         url = urllib.parse.urlsplit(self.path)
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         path, method = url.path, self.command
         if path == "/_down":
             down.set() if raw == "yes" else down.clear()
+            return self.answer(200, {})
+        if path == "/_sign_out":
+            with lock:
+                ended.update(issued.get(raw, ()))
+                for feed in feeds:
+                    feed.put(f'event: signed_out\ndata: {{"account_uuid":"{uid(raw)}"}}\nid: {len(ended)}\n\n')
             return self.answer(200, {})
         if path == "/_seen":
             with lock:
@@ -102,6 +131,10 @@ class Handler(BaseHTTPRequestHandler):
             if claims.get("user"):
                 value["user"] = account(claims["user"])
             return self.answer(200, value)
+        if path == "/v1/events/stream":
+            return self.sign_outs()
+        if path == "/v1/events/ack":
+            return self.answer(200, {})
         form = dict(urllib.parse.parse_qsl(raw))
         if path == "/v1/oauth/token":
             token = form.get("slt") or form.get("code") or ""
@@ -113,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.answer(400, {"error": "invalid_grant"})
             time.sleep(claims.get("wait", 0))
             text = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+            with lock:
+                issued.setdefault(claims["user"], set()).add("sar_" + text)
             return self.answer(200, {"account": account(claims["user"]), "refresh_token": "sar_" + text,
                                      "refresh_token_expires_at": soon(claims.get("minutes", 60 * 24))})
         claims = read(form.get("token", ""), "sar_") or {}

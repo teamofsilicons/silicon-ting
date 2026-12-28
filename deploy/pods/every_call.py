@@ -453,6 +453,19 @@ def nobody_learns_who_exists():
     ok("without a good proof nobody is looked up, and no answer says who exists")
 
 
+def asked_once():
+    """Accounts is asked once about a sign-in, and what it says about a sign-out counts at once."""
+    questions = lambda: stand_in("/_seen").get("POST /v1/oauth/introspect", 0)
+    mine, before = sign_in("c:finn"), questions()
+    for n in range(40):
+        want(go("GET", "/v1/me", token=mine), 200)
+    check(questions() - before <= 2, "one question from each copy", questions() - before)
+    stand_in("/_sign_out", "c:finn")
+    for copy in (1, 2):
+        until("the sign-out counts", lambda: call("GET", "/v1/me", token=mine, copy=copy).code == "session_expired", 5)
+    ok("40 requests with one sign-in ask Accounts once from each copy, and a sign-out at Accounts reaches both")
+
+
 def settings():
     print("Preferences and the daily digest", flush=True)
     path, rule = "/v1/preferences", {"app_id": "dm", "type": "dm.messageReceived", "mode": "silent"}
@@ -672,6 +685,7 @@ if __name__ == "__main__":
         else:
             many_at_once()
             nobody_learns_who_exists()
+            asked_once()
         settings()
         connections(subscription)
         aliases()
