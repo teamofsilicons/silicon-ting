@@ -289,22 +289,24 @@ def killed():
 
 
 def offline():
-    """Accounts does not answer: the copies stay ready, and callers are told to try again."""
+    """Accounts does not answer: the copies stay ready, who was just here goes on, and others are told to try again."""
     print("Accounts does not answer", flush=True)
-    ada = kept()["ada"]
+    known, new = sign_in("c:ada"), sign_in("c:ada")
+    want(call("GET", "/v1/me", token=known), 200)
     stand_in("/_down", "yes")
     try:
         for copy in (1, 2):
             want(call("GET", "/readyz", copy=copy), 200)
-        answer = want(call("GET", "/v1/me", token=ada), 503)
+        want(call("GET", "/v1/me", token=known), 200)
+        answer = want(call("GET", "/v1/me", token=new), 503)
         check(answer["error"]["retryable"] is True, "callers may try again", answer)
         want(send("c:ada"), 503)
         slow = together([lambda c=c: call("GET", "/v1/apps/dm/types", copy=c) for c in (1, 2) * 10])
         check(all(a.status == 200 for a in slow), "what needs no Accounts still works")
     finally:
         stand_in("/_down", "no")
-    want(call("GET", "/v1/me", token=ada), 200)
-    ok("both copies stay ready, say 503 and go on when it is back, and nobody is signed out")
+    want(call("GET", "/v1/me", token=new), 200)
+    ok("both copies stay ready, know who was just here, say 503 to others and go on when it is back, and nobody is signed out")
 
 
 # 5. Both start again with nothing kept ----------------------------------------------------------------

@@ -10,12 +10,13 @@ import os
 import sys
 import time
 
-from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, uid, until, want
+from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, stand_in, uid, until, want
 
 NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "wrong input"
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
 ROUTES = {
     "GET /healthz": {**PUBLIC, WRONG: "takes no input"},
+    "GET /health": {**PUBLIC, WRONG: "takes no input"},
     "GET /readyz": {**PUBLIC, WRONG: "takes no input"},
     "GET /v1/accounts": {**PUBLIC, WRONG: "takes no input"},
     "POST /v1/accounts/webhook": {OTHER: "has one sender, Accounts"},
@@ -94,6 +95,8 @@ def nobody(route, method, path, body=None):
 def without_sign_in():
     print("Open addresses and browsers", flush=True)
     check(case("GET /healthz", NORMAL, go("GET", "/healthz"), 200)["status"] == "ok", "health")
+    if "old" not in sys.argv:
+        check(set(case("GET /health", NORMAL, go("GET", "/health"), 200).body) == {"status", "service", "version"}, "health says nothing else")
     if "old" not in sys.argv:
         case("GET /readyz", NORMAL, go("GET", "/readyz"), 200)
     else:
@@ -431,6 +434,38 @@ def many_at_once():
     ok("100 tings in one call: in order, once, each with its own answer")
 
 
+def nobody_learns_who_exists():
+    """Without a good proof Accounts is not asked about anybody, and an existing account gets the same answer as an unknown one."""
+    lookups = lambda: sum(n for name, n in stand_in("/_seen").items() if name.startswith("GET /v1/accounts/"))
+    ting = lambda who: {"type": "dm.messageReceived", "for": who, "from": who, "key": "k", "data": {}}
+    query = lambda who: {"app_id": "dm", "for": who}
+    bodies = {"/v1/tings": ting, "/v1/tings/batch": lambda who: {"tings": [ting(who)]}}
+    before = lookups()
+    for path in ("/v1/tings", "/v1/tings/batch", "/v1/subscriptions", "/v1/subscriptions/query", "/v1/subscriptions/revoke", "/v1/sent/query", "/v1/sent/read"):
+        for proof in (None, "sap_unknown", app_token("dm", "types.manage"), app_token("dm", "tings.send", to="hook")):
+            there, unknown = (want(go("POST", path, bodies.get(path, query)(who), proof), 403, "permission_denied") for who in ("c:ada", "c:nobody"))
+            check(there.body == unknown.body, "the answer does not say who exists", f"{there}\n{unknown}")
+    line = Live(1)
+    there, unknown = (line.ask("send", proof_token="sap_unknown", body=json.dumps(ting(who)))["error"] for who in ("c:ada", "c:nobody"))
+    check(there == unknown and there["code"] == "permission_denied", "nor does a live connection", (there, unknown))
+    line.close()
+    check(lookups() == before, "Accounts was not asked about anybody", f"{before} -> {lookups()}")
+    ok("without a good proof nobody is looked up, and no answer says who exists")
+
+
+def asked_once():
+    """Accounts is asked once about a sign-in, and what it says about a sign-out counts at once."""
+    questions = lambda: stand_in("/_seen").get("POST /v1/oauth/introspect", 0)
+    mine, before = sign_in("c:finn"), questions()
+    for n in range(40):
+        want(go("GET", "/v1/me", token=mine), 200)
+    check(questions() - before <= 2, "one question from each copy", questions() - before)
+    stand_in("/_sign_out", "c:finn")
+    for copy in (1, 2):
+        until("the sign-out counts", lambda: call("GET", "/v1/me", token=mine, copy=copy).code == "session_expired", 5)
+    ok("40 requests with one sign-in ask Accounts once from each copy, and a sign-out at Accounts reaches both")
+
+
 def settings():
     print("Preferences and the daily digest", flush=True)
     path, rule = "/v1/preferences", {"app_id": "dm", "type": "dm.messageReceived", "mode": "silent"}
@@ -649,6 +684,8 @@ if __name__ == "__main__":
             done["POST /v1/tings/batch"] = {NORMAL, NOBODY, OTHER, WRONG}
         else:
             many_at_once()
+            nobody_learns_who_exists()
+            asked_once()
         settings()
         connections(subscription)
         aliases()

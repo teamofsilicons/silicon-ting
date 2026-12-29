@@ -34,7 +34,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 
@@ -118,9 +118,11 @@ impl WebSocket {
             let config = WebSocketConfig::default()
                 .max_message_size(Some(FRAME_LIMIT))
                 .max_frame_size(Some(FRAME_LIMIT));
-            let (mut socket, _) = connect_async_with_config(url, Some(config), false)
-                .await
-                .map_err(|_| Error::network())?;
+            let tls = Connector::Rustls(crate::tls::config_with_system_roots().into());
+            let (mut socket, _) =
+                connect_async_tls_with_config(url, Some(config), false, Some(tls))
+                    .await
+                    .map_err(|_| Error::network())?;
             let ready = read_json(&mut socket).await?;
             if ready["op"] != "ready" || ready["protocol"] != "v1" {
                 return Err(protocol_error());
@@ -206,7 +208,7 @@ impl WebSocket {
         .await
     }
 
-    /// Replaces the previous inbox watch. Uses a Ting session, never a DM token.
+    /// Replaces the previous inbox watch. Uses a Ting session, never an app token.
     pub async fn watch_inbox(&mut self, session: &str) -> Result<Value> {
         bounded(session, "Session token", 32768)?;
         self.request(
@@ -227,7 +229,7 @@ impl WebSocket {
 
     /// Explicitly acknowledge listed IDs on the currently authorized hook. `delivery`
     /// requires durable queuing; `read` requires durable destination acceptance and
-    /// changes Ting's own read state. Neither represents a DM delivered/read receipt.
+    /// changes Ting's own read state. Neither is the sending app's own delivered/read receipt.
     pub async fn ack(&mut self, hook: &str, messages: &[String], kind: &str) -> Result<Value> {
         bounded(hook, "Webhook ID", 255)?;
         ids(messages, false)?;

@@ -11,6 +11,8 @@ mod copies;
 mod copies_tests;
 mod error;
 mod namespaces;
+#[cfg(test)]
+mod sign_in_tests;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -61,9 +63,13 @@ pub struct Config {
     pub rust_package: String,
     /// How long a stopping copy keeps serving, until the load balancer sends nobody any more.
     pub drain: Duration,
+    /// How long an answer of Accounts about a sign-in is used while Ting does not hear of sign-outs.
+    /// One takes this long at most then.
+    pub remember_sign_ins: Duration,
 }
 /// The most bytes that one ting to send can have.
 const SEND_LIMIT: usize = 256 * 1024;
+const REMEMBER_SIGN_INS: Duration = Duration::from_secs(180);
 /// The longest that stopping takes, with `drain`.
 const STOP_WITHIN: Duration = Duration::from_secs(24);
 /// The addresses this server uses; see `ting_client::endpoints` for how each one is chosen.
@@ -151,6 +157,7 @@ impl Config {
             repository_url: "https://github.com/teamofsilicons/silicon-ting".into(),
             rust_package: "silicon-ting-client".into(),
             drain: Duration::from_secs(number("TING_DRAIN_SECONDS", 5, 0..=15)?.into()),
+            remember_sign_ins: REMEMBER_SIGN_INS,
         })
     }
 }
@@ -307,14 +314,15 @@ async fn ready(State(app): State<Shared>) -> Response {
     };
     response(status, json!({"status":text,"service":"ting"}))
 }
+/// The program runs. It asks nobody.
+async fn alive() -> Json<Value> {
+    Json(json!({"status":"ok","service":"ting","version":env!("CARGO_PKG_VERSION")}))
+}
 fn router(app: Shared) -> Router {
     Router::new()
-        .route(
-            "/healthz",
-            get(|| async {
-                Json(json!({"status":"ok","service":"ting","version":env!("CARGO_PKG_VERSION")}))
-            }),
-        )
+        .route("/healthz", get(alive))
+        // The same answer for people and tools. No counts: it is public.
+        .route("/health", get(alive))
         .route("/readyz", get(ready))
         .route("/v1/ws", get(upgrade))
         .route("/v1/{*path}", any(http))
@@ -709,7 +717,10 @@ async fn http(
         }
         ("GET", ["subscriptions"]) => {
             v::fields(&f, &["app_id", "for", "limit", "cursor"], &[])?;
+            // Accounts named the caller a moment ago; only somebody else has to be looked up.
             if let Some(recipient) = f.get("for").and_then(Value::as_str)
+                && recipient != p.id
+                && app.auth.me(&p).await?["id"] != recipient
                 && app.auth.resolve_account(recipient).await? != p.id
             {
                 return Err(Error::not_found());
@@ -924,26 +935,44 @@ pub async fn app_call(
         return send_many(app, headers, path, bytes, b).await;
     }
     v::filters(b)?;
-    let mut body = b.clone();
-    if let Some(recipient) = b.get("for").and_then(Value::as_str) {
-        body["for"] = app.auth.resolve_account(recipient).await?.into();
-    }
-    if let Some(sender) = b.get("from").and_then(Value::as_str) {
-        body["from"] = app.auth.resolve_account(sender).await?.into();
-    }
-    let b = &body;
+    // The proof comes first. Without a good one nobody can make Ting look up an account, which
+    // Accounts allows only so often, or learn from the answer whether it exists.
     if path == "/v1/subscriptions" {
-        let proof = app.auth.proof(headers, path, bytes).await?;
+        let (proof, handle) = app.auth.proof(headers, path, bytes).await?;
+        let known = [&handle, &proof.actor_id].map(|name| (name.clone(), proof.actor_id.clone()));
+        let b = &with_accounts(app, b, known.into()).await?;
         return transaction!(app.db, |tx| {
             app.auth.check_proof(&proof)?;
             app.store.subscribe_app(&mut tx, &proof, b).await
         });
     }
     let p = app.auth.app_authority(headers, path, bytes, b).await?;
+    let b = &with_accounts(app, b, HashMap::new()).await?;
     transaction!(app.db, |tx| {
         app.auth.check_app(&p)?;
         from_app(app, &mut tx, &p, path, b).await
     })
+}
+/// The body with the UUIDs of the accounts it names. `known` holds what this request already
+/// learned from Accounts, by name, so that it asks about nobody twice.
+async fn with_accounts(app: &App, b: &Value, mut known: HashMap<String, String>) -> Result<Value> {
+    let mut b = b.clone();
+    for field in ["for", "from"] {
+        let Some(name) = b.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        let account = match known.get(name) {
+            Some(account) => account.clone(),
+            None => {
+                let account = app.auth.resolve_account(name).await?;
+                known.insert(name.to_owned(), account.clone());
+                known.insert(account.clone(), account.clone());
+                account
+            }
+        };
+        b[field] = account.into();
+    }
+    Ok(b)
 }
 /// Sends 1 to 100 tings of one app. Each gets the answer that a single send would have got.
 async fn send_many(

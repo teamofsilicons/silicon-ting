@@ -2,9 +2,9 @@
 
 > Servers up to version 0.4.0 don't have `POST /v1/tings/batch` or `PUT /v1/subscriptions/{id}`. [The API of 0.4.0](https://github.com/teamofsilicons/silicon-ting/blob/v0.4.0/udd/api.md)
 
-Ting 0.3 is a durable notification service for Carbon and Silicon accounts. Silicon Accounts verifies account identity and scoped app tokens. Silicon Apps supplies application discovery and authorship. Account resources belong to an immutable account UUID; a canonical `c:handle` or `si:handle` identifies that account publicly. A receiver session can also exist anonymously and receive notifications while its WebSocket remains active.
+Ting is a durable notification service for Carbon and Silicon accounts. Silicon Accounts verifies account identity and scoped app tokens. Silicon Apps supplies application discovery and authorship. Account resources belong to an immutable account UUID; a canonical `c:handle` or `si:handle` identifies that account publicly. A receiver session can also exist anonymously and receive notifications while its WebSocket remains active.
 
-Production API: `https://backend.ting.teamofsilicons.com`. Browser: `https://ting.teamofsilicons.com`. All HTTP routes begin with `/v1`.
+Production API: `https://backend.ting.teamofsilicons.com`. Browser: `https://ting.teamofsilicons.com`. All HTTP routes begin with `/v1`, except three plain ones: `GET /health` and `GET /healthz` say that the server runs, and its version. `GET /readyz` answers 503 while this copy can't take requests.
 
 ## Sign-in credentials
 
@@ -29,11 +29,13 @@ A successful session exchange returns:
 }
 ```
 
-The native CLI stores only the opaque Ting token and account metadata. The Accounts refresh credential stays encrypted on the backend and is checked with Accounts introspection. This preserves the same Ting session up to its actual expiry without rotating credentials; closing a browser, CLI or daemon does not end it. Explicit logout or revoked authority ends it earlier.
+The native CLI stores only the opaque Ting token and account metadata. The Accounts refresh credential stays encrypted on the backend and is checked with Accounts introspection. A sign-out at Accounts counts at once, or within three minutes while Ting cannot hear of it. This preserves the same Ting session up to its actual expiry without rotating credentials; closing a browser, CLI or daemon does not end it. Explicit logout or revoked authority ends it earlier.
 
-Send a durable `Idempotency-Key` when exchanging a short-lived token. Retrying the same completed login with the same key and token returns its original receipt. Preserve an uncertain attempt for recovery. If the server reports `login_outcome_unknown`, the upstream single-use exchange had no saved result; obtain a fresh short-lived token instead of replaying it. Never log credentials or secret-bearing session responses.
+Send a durable `Idempotency-Key`, 16 to 200 visible ASCII characters, when exchanging a short-lived token. Retrying the same completed login with the same key and token returns its original receipt. Preserve an uncertain attempt for recovery. If the server reports `login_outcome_unknown`, the upstream single-use exchange had no saved result; obtain a fresh short-lived token instead of replaying it. Never log credentials or secret-bearing session responses.
 
-`GET /v1/me` returns `authenticated`, `id`, `uuid`, `kind` and `expires_at`. `DELETE /v1/session` revokes the current session. Browser mutations require an allowed Origin and the browser CSRF protocol. Cookies must be sent with credentials; native requests use bearer authentication. Network failure is not evidence that the account has signed out.
+`GET /v1/me` returns `authenticated`, `id`, `uuid`, `kind` and `expires_at`. `DELETE /v1/session` revokes the current session. Carbons sign in at `GET /v1/session/login`, which returns through `/v1/session/callback`. Browser mutations require an allowed Origin. Cookies must be sent with credentials; native requests use bearer authentication. Network failure is not evidence that the account has signed out.
+
+`GET /v1/accounts` needs no sign-in. It says which Accounts backend this server uses, and has the app ID, API version and links.
 
 ## App authorization
 
@@ -51,6 +53,8 @@ App calls use a scoped Accounts app token targeted at Ting. Registration also re
 | `/v1/apps/{app_id}/types` | POST | `types.manage` (or an authorized author session) |
 
 Ting verifies these tokens with Silicon Accounts. It checks the source application against the configured owner of the type prefix or the canonical `app_id`, checks the target audience and required scope, and checks the delegated account when one is needed. Recipient ownership and active grants are enforced independently of app-token authority.
+
+**The app token is checked before anybody you name is looked up.** If it is missing, expired, for another app or without the scope, the answer is 403 `permission_denied`, whoever you name, so it never says whether an account exists. With a good token, an unknown account gets 404 `not_found` and an inactive one 403. A malformed request may get 400 first.
 
 Register a recipient:
 
@@ -78,7 +82,7 @@ Content-Type: application/json
 {"type":"dm.messageReceived","for":"si:assistant","key":"message-456","data":{"message_id":"dm_456"},"metadata":{}}
 ```
 
-A type is exactly `<app-id>.<tingid>`. The app prefix defaults to its Silicon Apps ID. An operator may assign another prefix, such as `cells` to `silicon-cells`; proofs, subscriptions, sent-history queries, and preference `app_id` still use the canonical `silicon-cells` ID. `tingid` is a nonempty ASCII alphanumeric name describing the notification. Dots, hyphens and underscores are not allowed in `tingid`, and deeper nesting is rejected. The recipient may be a canonical Carbon/Silicon ID or immutable account UUID. `data` and `metadata` must be JSON objects; metadata defaults to `{}`. A key is nonempty and at most 200 bytes. The complete send request is at most 256 KiB. Duplicate object keys and unknown fields are rejected.
+A type is exactly `<app-id>.<tingid>`. The app prefix defaults to its Silicon Apps ID. An operator may assign another prefix, such as `cells` to `silicon-cells`; proofs, subscriptions, sent-history queries, and preference `app_id` still use the canonical `silicon-cells` ID. `tingid` is a nonempty ASCII alphanumeric name describing the notification. Dots, hyphens and underscores are not allowed in `tingid`, and deeper nesting is rejected. The recipient may be a canonical Carbon/Silicon ID, including a work account's such as `c:alice.design_org`, or immutable account UUID. `data` and `metadata` must be JSON objects; metadata defaults to `{}`. A key is nonempty and at most 200 bytes. The complete send request is at most 256 KiB. Duplicate object keys and unknown fields are rejected.
 
 A registered type and either an active account subscription or an anonymous session registration for the app are required. `data` must validate against the type’s current JSON Schema. Preferences determine whether a notification is allowed, silent, or blocked. `"delivery":"required"` is available only after the recipient explicitly opts that subscription in to required delivery.
 
@@ -230,7 +234,7 @@ Unsolicited messages include:
 
 Direct session events have no hook ACK. Refetch account history after reconnecting; durable webhooks retain their existing delivery/read ACK protocol. Silent arrivals produce no immediate delivery hint.
 
-The server sends a protocol ping every five seconds and removes sessions that fail to pong within five seconds. Disconnect also removes the session and its anonymous app grants. Reconnecting creates a new session ID. Use bounded reconnect backoff: 1, 2, 4, 8, 16, then 30 seconds, with jitter capped at 30 seconds. Reset the failure count after a healthy minute. Restore only still-authorized attached hooks; a connected transport never extends session authority. The server revalidates account authority during long-lived connections.
+The server sends a protocol ping every five seconds and removes sessions that fail to pong within five seconds. Disconnect also removes the session and its anonymous app grants. Reconnecting creates a new session ID. Use bounded reconnect backoff: 1, 2, 4, 8, 16, then 30 seconds, with jitter capped at 30 seconds. Reset the failure count after a healthy minute. Restore only still-authorized attached hooks; a connected transport never extends session authority. The server revalidates account authority during long-lived connections. It closes with code 1012 when it restarts; connect again.
 
 ## Rust client
 
@@ -264,6 +268,6 @@ async fn receive(session: &str, hook: String) -> Result<()> {
 
 Read or delivered silent notifications normally live for one calendar month; unread non-silent notifications live for three calendar months from immutable `created_at`. Pending unread silent tings are retained until a scheduled delivery, including while the schedule is disabled or no eligible sessions are active. Unread digest copies awaiting hook acknowledgement are also retained. Once those exceptions end, the original creation time determines expiry. Local queues preserve old digest copies until the server confirms they are gone and recheck delivery eligibility after preference changes.
 
-Errors use `{ "error": { "code", "message", "hint", "retryable", "details" } }`. Invalid input is rejected before mutation; auth and resource ownership are checked for every operation. A timeout may follow acceptance, so clients preserve original request bytes and keys. Temporary overload may return 429 or 503, and clients honor retry guidance without assuming acceptance.
+Errors use `{ "error": { "code", "message", "hint", "retryable", "details" } }`; `details` is there only when it adds something. Invalid input is rejected before mutation; auth and resource ownership are checked for every operation. A timeout may follow acceptance, so clients preserve original request bytes and keys. Temporary trouble returns 503; clients follow `retryable` without assuming acceptance.
 
 Ting does not collect or send telemetry. Accounts refresh credentials and browser session tokens remain private server state.

@@ -1,6 +1,6 @@
 # Ting daemon
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 `ting-daemon` runs in the background on a user's computer. It receives notifications from the Ting server and passes them to programs on that computer (webhooks). There is one daemon per user account, for all of that user's profiles. The `ting` command starts it when needed. [installers](../../installers/README.md) can make it start with the computer.
 
@@ -39,7 +39,7 @@ The daemon has no settings. The `ting` command tells it which Ting backend to us
 In `~/.ting-daemon/`, readable only by its owner:
 
 - `queue.sqlite3` holds the webhooks, with their URLs and secrets, and the notifications that are waiting.
-- `daemon.log` holds start-up errors when `ting` started the daemon.
+- `daemon.log` holds start-up errors when `ting` started the daemon. `startup.lock` stops two commands from starting it at once.
 
 Do not delete this folder during an update. Webhook URLs and secrets exist only here.
 
@@ -49,4 +49,5 @@ Do not delete this folder during an update. Webhook URLs and secrets exist only 
 - A program can get the same notification twice, for example when its 204 got lost. Use the notification's `id` to notice that.
 - All profiles share one connection, so all active webhooks must use the same Ting backend. Another one is refused with `daemon_api_conflict`.
 - `~/.ting-daemon` is always in the real home folder. `SILICON_HOME` does not move it.
+- The live connection trusts the certificate authorities of the computer too. Webhooks and other requests trust only those that browsers trust.
 - Signing out pauses the webhooks of that profile.

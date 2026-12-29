@@ -346,6 +346,7 @@ async fn http_acceptance(binary: Option<&str>) -> anyhow::Result<()> {
         docs_url: "https://example.com/docs".into(),
         rust_package: "silicon-ting-client".into(),
         drain: Duration::ZERO,
+        remember_sign_ins: REMEMBER_SIGN_INS,
     };
     let app = App::new(config, (*db).clone()).await?;
     let (url, server) = spawn(router(app.clone())).await?;

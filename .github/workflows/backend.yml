@@ -1,9 +1,10 @@
 name: Backend
 on:
   pull_request:
+    branches: [staging]
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, staging]
     tags: ['server-*']
 permissions:
   contents: read
@@ -11,7 +12,8 @@ permissions:
 # Pull requests run the shared checks. A main push calls the shared deploy workflow,
 # which keeps deployment off until SILICON_DEPLOYS is enabled.
 concurrency:
-  group: backend-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  # staging has a queue of its own. In one with main, a push to staging would throw a waiting release away.
+  group: backend-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -22,14 +24,36 @@ jobs:
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/check.yml@main
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     permissions:
       contents: read
       id-token: write
-      statuses: read
+      statuses: write
     uses: teamofsilicons/silicon-infrastructure/.github/workflows/deploy.yml@main
     secrets:
       aws_account: ${{ secrets.SILICON_AWS_ACCOUNT }}
+
+  # It waits by itself until the new server is ready, and takes the website back if the server then fails.
+  website:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: write # moves the branch `website`, and nothing else
+      deployments: read
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/release-website.yml@main
+    with:
+      paths: web # everything the build reads
+      address: https://ting.teamofsilicons.com
+
+  # After the backend was watched, so never together with a backend that fails. If this fails, the backend stays.
+  packages:
+    needs: deploy
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read # the files that staging kept
+      contents: write # the release on GitHub, and the tag packages-VERSION
+      id-token: write # the sign-in at crates.io and Silicon Accounts, instead of a stored key
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/publish-packages.yml@main
 
   server:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/server-')
