@@ -1,12 +1,24 @@
 name: Release Ting
 on:
   push:
+    branches: [staging]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency: # of the builds for staging only the newest counts
+  group: packages-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
+  # Is there a new version? Then a push to staging builds it, and main publishes exactly these files (deploy/packages.toml).
+  plan:
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/packages.yml@main
+    with:
+      step: plan
+      by_hand: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +96,38 @@ jobs:
           name: ting-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
+  apps:
+    name: Pack all of them for Silicon Apps
+    if: github.ref == 'refs/heads/staging'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SILICON_APPS_NO_DAEMON: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Install Silicon Apps, which packs and checks the archive
+        run: |
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 https://apps.teamofsilicons.com/install.sh -o "$RUNNER_TEMP/install.sh"
+          bash "$RUNNER_TEMP/install.sh" --no-startup --no-path
+      - run: |
+          (cd dist && sha256sum ting-v* > SHA256SUMS)
+          python3 scripts/package-apps.py --assets dist --output ting-apps.tar.gz --apps "$HOME/.apps/bin/silicon-apps"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ting-apps
+          path: ting-apps.tar.gz
+          if-no-files-found: error
+  keep:
+    if: github.ref == 'refs/heads/staging'
+    needs: [plan, build, apps]
+    uses: teamofsilicons/silicon-infrastructure/.github/workflows/packages.yml@main
+    with:
+      step: record
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

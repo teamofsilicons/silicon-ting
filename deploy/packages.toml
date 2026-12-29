@@ -1,0 +1,22 @@
+# What this project publishes for people's computers. DEPLOYS.md in teamofsilicons/silicon-infrastructure explains it ("Packages").
+app = "ting"
+crate = "silicon-ting-cli" # whose version the packages carry
+targets = [
+    "linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64",
+    "windows-aarch64",
+]
+# A change here needs a new version of the package, and notes for people.
+code = [
+    "crates/ting-cli",
+    "crates/ting-daemon",
+    "crates/ting-client",
+    ":(exclude,glob)crates/*/tests/**",
+    ":(exclude,glob)crates/*/*.md",
+]
+crates = ["silicon-ting-client", "silicon-ting-cli"] # on crates.io, in this order
+checked_in_build = true # release.yml starts every program before it packs it
+
+[github] # scripts/install.sh gets its files there
+tag = "v{version}"
+title = "Ting v{version}"
+files = ["ting-v*"]
