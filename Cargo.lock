@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-ting-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "libc",
@@ -2775,7 +2775,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-ting-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "futures-util",
  "iana-time-zone",
@@ -2797,7 +2797,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-ting-daemon"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-ting-move-data"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-ting-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

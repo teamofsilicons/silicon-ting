@@ -30,7 +30,7 @@ Invoke-WebRequest https://ting.teamofsilicons.com/install.ps1 -OutFile install-t
 | `scripts/test-prefix-aliases.py` | Tests the real `ting` command against a local test server |
 | [`installers/RELEASING.md`](RELEASING.md) | How to publish a release |
 
-`install.sh` reads `TING_VERSION` (which release, for example `v0.4.0`), `TING_INSTALL_PREFIX` (default `/usr/local`) and `TING_INSTALL_FROM_SOURCE=1` (build it here instead of downloading). Raise the default version in both installers with every release.
+`install.sh` reads `TING_VERSION` (which release, for example `v0.5.0`), `TING_INSTALL_PREFIX` (default `/usr/local`) and `TING_INSTALL_FROM_SOURCE=1` (build it here instead of downloading). Raise the default version in both installers with every release.
 
 ## Data and behaviour
 
