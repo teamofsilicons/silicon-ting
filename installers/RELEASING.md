@@ -54,6 +54,6 @@ The assembler verifies every native archive against its published checksum, acce
 
 ## Backend and frontend
 
-[Backend deployment](../deploy/README.md) says how the backend goes live. The website publishes itself after a merge to `main` that changed `web`. If it needs something new from the backend, release the backend first.
+[Backend deployment](../deploy/README.md) says how the backend goes live. After the merge, Vercel builds the website and keeps it as "Staged". Promote it once the backend is live.
 
 Verify the live sign-in, persistent browser and CLI sessions, logout, public docs and installed package version. Keep GitHub native archives available because optional system service installers download those versioned files and verify `SHA256SUMS`.
