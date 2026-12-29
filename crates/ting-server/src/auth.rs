@@ -68,7 +68,7 @@ const DISCOVERY: Duration = Duration::from_secs(300);
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
-fn hash(value: &[u8]) -> String {
+pub fn hash(value: &[u8]) -> String {
     hex::encode(Sha256::digest(value))
 }
 pub fn secret() -> String {
@@ -503,6 +503,7 @@ impl Auth {
                 ("grant_type", "urn:silicon:params:oauth:grant-type:slt"),
                 ("slt", slt),
             ],
+            false,
         )
         .await
     }
@@ -522,14 +523,34 @@ impl Auth {
                 ("redirect_uri", redirect),
                 ("code_verifier", verifier),
             ],
+            true,
         )
         .await
+    }
+    /// The answer that another request saves for a repeated exchange, if it comes within seconds.
+    async fn receipt(&self, operation: &str) -> Result<Option<(u16, Value)>> {
+        for _ in 0..12 {
+            let saved: Option<(Vec<u8>, String)> =
+                sqlx::query_as("SELECT response,session FROM account_logins WHERE id=$1")
+                    .bind(operation)
+                    .fetch_optional(self.db.pool())
+                    .await
+                    .map_err(storage)?;
+            if let Some((bytes, session)) = saved {
+                self.session(self.db.pool(), &session).await?;
+                return Ok(Some((200, self.open(operation, &bytes)?)));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(None)
     }
     async fn exchange(
         &self,
         key: &str,
         credential: &str,
         form: &[(&str, &str)],
+        // Whether to repeat an exchange that has no saved result, instead of refusing.
+        repeat: bool,
     ) -> Result<(u16, Value)> {
         if !(16..=255).contains(&key.len()) || !key.bytes().all(|b| (33..=126).contains(&b)) {
             return Err(Error::invalid(
@@ -584,6 +605,17 @@ impl Auth {
                     give_up = Some(Instant::now() + SAME_LOGIN);
                 }
                 Some(at) if Instant::now() >= at => {
+                    let asked: Option<String> = sqlx::query_scalar(
+                        "SELECT credential_hash FROM account_exchanges WHERE id=$1",
+                    )
+                    .bind(&operation)
+                    .fetch_optional(self.db.pool())
+                    .await
+                    .map_err(storage)?;
+                    // Whoever asked has given up by now. The same key gets the same sign-in.
+                    if repeat && asked.as_ref() == Some(&credential_hash) {
+                        break;
+                    }
                     return Err(Error::new(
                         409,
                         "login_outcome_unknown",
@@ -602,7 +634,14 @@ impl Auth {
                     .header("Idempotency-Key", key)
                     .form(form),
             )
-            .await?;
+            .await;
+        let value = match value {
+            // Two requests may repeat it at the same moment. Accounts then refuses one of them.
+            Err(error) if give_up.is_some() => {
+                return self.receipt(&operation).await?.ok_or(error);
+            }
+            value => value?,
+        };
         let session = Self::tokens(&value, started)?;
         let token = format!("ting_{}", secret());
         let id = Self::session_id(&token)?;
@@ -617,8 +656,8 @@ impl Auth {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        sqlx::query(
-            "INSERT INTO account_logins(id,credential_hash,response,session) VALUES($1,$2,$3,$4)",
+        let saved = sqlx::query(
+            "INSERT INTO account_logins(id,credential_hash,response,session) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
         )
         .bind(&operation)
         .bind(&credential_hash)
@@ -626,7 +665,13 @@ impl Auth {
         .bind(&id)
         .execute(&mut *tx)
         .await
-        .map_err(storage)?;
+        .map_err(storage)?
+        .rows_affected();
+        if saved == 0 {
+            // Another request repeated the exchange too, and saved this sign-in first.
+            tx.rollback().await.map_err(storage)?;
+            return self.receipt(&operation).await?.ok_or_else(unavailable);
+        }
         tx.commit().await.map_err(storage)?;
         Ok((201, response))
     }
