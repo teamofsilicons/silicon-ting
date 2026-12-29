@@ -1,5 +1,5 @@
 [Unit]
-Description=Ting HTTPS and frontend gateway
+Description=Ting HTTPS gateway
 After=network-online.target ting-server.service
 Wants=network-online.target
 

@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::{Notify, RwLock, mpsc, oneshot},
 };
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::{Connector, connect_async_tls_with_config, tungstenite::Message};
 #[cfg(unix)]
 type LocalStream = tokio::net::UnixStream;
 #[cfg(windows)]
@@ -618,11 +618,13 @@ async fn socket_loop(shared: Shared, mut rx: mpsc::Receiver<SocketCommand>) {
         }
         let api = target.unwrap_or_else(|| first.as_ref().unwrap().api.clone());
         let url = format!(
-            "{}/ws?protocol=v1",
+            "{}/v1/ws?protocol=v1",
             api.replacen("https://", "wss://", 1)
                 .replacen("http://", "ws://", 1)
         );
-        let connection = tokio::time::timeout(Duration::from_secs(10), connect_async(&url)).await;
+        let tls = Connector::Rustls(ting_client::tls::config_with_system_roots().into());
+        let connect = connect_async_tls_with_config(&url, None, false, Some(tls));
+        let connection = tokio::time::timeout(Duration::from_secs(10), connect).await;
         let Ok(Ok((mut ws, _))) = connection else {
             if let Some(c) = first {
                 let _ = c.reply.send(Err(Error::network()));
@@ -715,7 +717,7 @@ async fn cleanup_missing(shared: &Shared, hook: &Hook) -> Result<()> {
     let session = session_for(hook)?;
     let client = Client::new(&hook.api)?;
     for id in ids {
-        let path = format!("/inbox/{}", segment(&id));
+        let path = format!("/v1/inbox/{}", segment(&id));
         match client.json("GET", &path, None, Some(&session.token)).await {
             Err(e) if e.code == "not_found" => shared.store.forget_missing(&hook.id, &id)?,
             Err(e) => return Err(e),
@@ -770,6 +772,7 @@ async fn forward(shared: Shared, hook: Hook) -> Result<()> {
         return Ok(());
     }
     let http = reqwest::Client::builder()
+        .use_preconfigured_tls(ting_client::tls::config())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
@@ -1022,7 +1025,7 @@ async fn control(shared: &Shared, v: Value, uid: u32) -> Result<Value> {
         .cloned()
         .collect::<Vec<_>>();
     let client = Client::new(&api)?;
-    let base = "/webhooks";
+    let base = "/v1/webhooks";
     match op {
         "status" => {
             let response = client

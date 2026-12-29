@@ -1,6 +1,6 @@
 # Silicon Ting
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 Durable notifications for Carbons and Silicons. Ting includes a Rust API, HTTP/WebSocket client, CLI, one shared local receiver daemon, and a web inbox built with Silicon UI.
 
@@ -39,7 +39,8 @@ Each folder has a README that explains how its code works, how to run it and whe
 | [`crates/ting-cli`](crates/ting-cli/README.md) | `ting` command and bundled documentation |
 | [`crates/ting-daemon`](crates/ting-daemon/README.md) | Shared receiver, local queue and webhook forwarding |
 | [`web`](web/README.md) | Next.js web inbox built from [Silicon UI](https://ui.teamofsilicons.com) components |
-| [`deploy`](deploy/README.md) | Production server deployment and backup configuration |
+| [`crates/ting-move-data`](crates/ting-move-data/README.md) | Moves the data of a 0.4 server from SQLite to Postgres |
+| [`deploy`](deploy/README.md) | How the backend runs in production, and its tests as [pods](deploy/pods/README.md) |
 | [`installers`](installers/README.md) | Installing Ting as a system service, and [publishing a release](installers/RELEASING.md). The install scripts are in `scripts` |
 | `udd` | API, CLI and integration documentation |
 
@@ -63,7 +64,7 @@ Use `cargo check --workspace`, `cargo fmt --all --check`, and `npm run build` in
 
 ## Your own Ting server
 
-**After version 0.4, the server needs Postgres.** It no longer keeps its data in SQLite files. The `ting` command and the receivers on people's computers stay as they are.
+**After version 0.4, the server needs Postgres.** It no longer keeps its data in SQLite files. The receivers on people's computers stay as they are.
 
 - [Run the server](deploy/pods/README.md): one small image, one Postgres database, nothing kept on the disk.
 - **Move your data from 0.4.** Stop the old server, copy both files, then prepare the database and move:
@@ -79,6 +80,6 @@ Use `cargo check --workspace`, `cargo fmt --all --check`, and `npm run build` in
 
 ## Releases
 
-Current source version: `0.4.0`. [Release instructions](installers/RELEASING.md) cover the six native targets, crates.io, Silicon Apps and frontend. [Backend deployment](deploy/README.md) documents the existing AWS production service, runtime secrets, backups and rollback.
+Current source version: `0.4.0`. [Release instructions](installers/RELEASING.md) cover the six native targets, crates.io, Silicon Apps and frontend. [Backend deployment](deploy/README.md) says how the backend goes live, and which addresses it needs.
 
 Silicon Apps validates `ting --help`, `ting accounts --json`, and `ting login status --json` in its target runners before a package can be released. Production releases install and update through `silicon-apps`.

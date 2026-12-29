@@ -1,9 +1,9 @@
 # Ting's backend as pods
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 A pod is one running copy of the backend. Any number of copies share one Postgres database and nothing else, so each of them can stop at any moment.
-Nothing here is live yet: today's server still uses SQLite and the files in `deploy/`.
+Production runs this way. How a version goes live: [backend deployment](../README.md).
 
 ## What is here
 
@@ -35,7 +35,7 @@ bash deploy/pods/with-postgres.sh cargo test --locked -p silicon-ting-server -p 
 ## How it runs
 
 1. `/server migrate` prepares the database, once before each new version. `/server serve` never changes tables, and refuses a database that is not prepared.
-2. `/server serve` answers on port 8080. `/healthz` says that the program runs, `/readyz` that its database answers.
+2. `/server serve` answers on port 8080. `/health` and `/healthz` say that the program runs, `/readyz` that its database answers.
 3. On `SIGTERM`, `/readyz` says 503 at once and the copy goes on for 5 seconds, until the load balancer has noticed. Then it finishes its requests, closes live
    connections with code 1012 ("restart"), and ends. All of that takes less than 25 seconds.
 

@@ -1,4 +1,6 @@
 pub mod endpoints;
+#[doc(hidden)]
+pub mod tls;
 pub mod websocket;
 #[cfg(windows)]
 pub mod windows;
@@ -281,6 +283,7 @@ impl Client {
         Ok(Self {
             origin: api_origin(origin)?,
             http: reqwest::Client::builder()
+                .use_preconfigured_tls(tls::config())
                 .timeout(Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -370,13 +373,13 @@ pub enum ProofOperation {
 impl ProofOperation {
     pub fn path(self) -> &'static str {
         match self {
-            Self::Send => "/tings",
-            Self::SendMany => "/tings/batch",
-            Self::Register => "/subscriptions",
-            Self::Subscriptions => "/subscriptions/query",
-            Self::Revoke => "/subscriptions/revoke",
-            Self::SentList | Self::SentGet => "/sent/query",
-            Self::SentRead => "/sent/read",
+            Self::Send => "/v1/tings",
+            Self::SendMany => "/v1/tings/batch",
+            Self::Register => "/v1/subscriptions",
+            Self::Subscriptions => "/v1/subscriptions/query",
+            Self::Revoke => "/v1/subscriptions/revoke",
+            Self::SentList | Self::SentGet => "/v1/sent/query",
+            Self::SentRead => "/v1/sent/read",
         }
     }
 }
@@ -895,7 +898,7 @@ mod notification_tests {
         });
         Client::new(&origin)
             .unwrap()
-            .json("GET", "/me", None, None)
+            .json("GET", "/v1/me", None, None)
             .await
             .unwrap();
         let request = server.await.unwrap();

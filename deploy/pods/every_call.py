@@ -10,51 +10,52 @@ import os
 import sys
 import time
 
-from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, uid, until, want
+from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, stand_in, uid, until, want
 
 NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "wrong input"
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
 ROUTES = {
     "GET /healthz": {**PUBLIC, WRONG: "takes no input"},
+    "GET /health": {**PUBLIC, WRONG: "takes no input"},
     "GET /readyz": {**PUBLIC, WRONG: "takes no input"},
-    "GET /accounts": {**PUBLIC, WRONG: "takes no input"},
-    "POST /accounts/webhook": {OTHER: "has one sender, Accounts"},
-    "GET /session/login": PUBLIC,
-    "GET /session/callback": {OTHER: "the sign-in only begins here"},
-    "POST /session": {OTHER: "the sign-in only begins here"},
-    "DELETE /session": {OTHER: "ends only the session that is shown", WRONG: "takes no input"},
-    "GET /me": {OTHER: "shows only the own account", WRONG: "takes no input"},
-    "GET /apps": {OTHER: "the same list for everybody"},
-    "GET /apps/{app}/types": PUBLIC,
-    "POST /apps/{app}/types": {},
-    "PATCH /apps/{app}/types/{type}": {},
-    "POST /subscriptions": {},
-    "POST /subscriptions/query": {},
-    "POST /subscriptions/revoke": {},
-    "GET /subscriptions": {},
-    "PUT /subscriptions/{id}": {},
-    "DELETE /subscriptions/{id}": {WRONG: "an unknown id is the case of somebody else"},
-    "GET /subscriptions/{id}/required-delivery": {},
-    "PUT /subscriptions/{id}/required-delivery": {},
-    "POST /tings": {},
-    "POST /tings/batch": {},
-    "POST /sent/query": {},
-    "POST /sent/read": {},
-    "GET /inbox": {},
-    "GET /inbox/{id}": {WRONG: "an unknown id is the case of somebody else"},
-    "POST /inbox/read": {},
-    "GET /preferences": {},
-    "PUT /preferences": {},
-    "DELETE /preferences": {},
-    "GET /silent-schedule": {},
-    "PUT /silent-schedule": {},
-    "GET /sessions": {},
-    "GET /webhooks": {},
-    "POST /webhooks": {},
-    "PATCH /webhooks/{id}": {},
-    "DELETE /webhooks/{id}": {WRONG: "an unknown id is the case of somebody else"},
-    "OPTIONS /{path}": {**PUBLIC},
-    "GET /ws": {NOBODY: "a connection may stay without an account", OTHER: "see the operations"},
+    "GET /v1/accounts": {**PUBLIC, WRONG: "takes no input"},
+    "POST /v1/accounts/webhook": {OTHER: "has one sender, Accounts"},
+    "GET /v1/session/login": PUBLIC,
+    "GET /v1/session/callback": {OTHER: "the sign-in only begins here"},
+    "POST /v1/session": {OTHER: "the sign-in only begins here"},
+    "DELETE /v1/session": {OTHER: "ends only the session that is shown", WRONG: "takes no input"},
+    "GET /v1/me": {OTHER: "shows only the own account", WRONG: "takes no input"},
+    "GET /v1/apps": {OTHER: "the same list for everybody"},
+    "GET /v1/apps/{app}/types": PUBLIC,
+    "POST /v1/apps/{app}/types": {},
+    "PATCH /v1/apps/{app}/types/{type}": {},
+    "POST /v1/subscriptions": {},
+    "POST /v1/subscriptions/query": {},
+    "POST /v1/subscriptions/revoke": {},
+    "GET /v1/subscriptions": {},
+    "PUT /v1/subscriptions/{id}": {},
+    "DELETE /v1/subscriptions/{id}": {WRONG: "an unknown id is the case of somebody else"},
+    "GET /v1/subscriptions/{id}/required-delivery": {},
+    "PUT /v1/subscriptions/{id}/required-delivery": {},
+    "POST /v1/tings": {},
+    "POST /v1/tings/batch": {},
+    "POST /v1/sent/query": {},
+    "POST /v1/sent/read": {},
+    "GET /v1/inbox": {},
+    "GET /v1/inbox/{id}": {WRONG: "an unknown id is the case of somebody else"},
+    "POST /v1/inbox/read": {},
+    "GET /v1/preferences": {},
+    "PUT /v1/preferences": {},
+    "DELETE /v1/preferences": {},
+    "GET /v1/silent-schedule": {},
+    "PUT /v1/silent-schedule": {},
+    "GET /v1/sessions": {},
+    "GET /v1/webhooks": {},
+    "POST /v1/webhooks": {},
+    "PATCH /v1/webhooks/{id}": {},
+    "DELETE /v1/webhooks/{id}": {WRONG: "an unknown id is the case of somebody else"},
+    "OPTIONS /v1/{path}": {**PUBLIC},
+    "GET /v1/ws": {NOBODY: "a connection may stay without an account", OTHER: "see the operations"},
     "ws register": {NOBODY: "a connection may stay without an account"},
     "ws subscribe": {},
     "ws watch_inbox": {OTHER: "watches only the own inbox"},
@@ -95,24 +96,26 @@ def without_sign_in():
     print("Open addresses and browsers", flush=True)
     check(case("GET /healthz", NORMAL, go("GET", "/healthz"), 200)["status"] == "ok", "health")
     if "old" not in sys.argv:
+        check(set(case("GET /health", NORMAL, go("GET", "/health"), 200).body) == {"status", "service", "version"}, "health says nothing else")
+    if "old" not in sys.argv:
         case("GET /readyz", NORMAL, go("GET", "/readyz"), 200)
     else:
         done["GET /readyz"] = {NORMAL}
-    check(case("GET /accounts", NORMAL, go("GET", "/accounts"), 200)["app_id"] == "ting", "accounts")
-    want(go("GET", "/nothing", token=ada), 404, "not_found")
+    check(case("GET /v1/accounts", NORMAL, go("GET", "/v1/accounts"), 200)["app_id"] == "ting", "accounts")
+    want(go("GET", "/v1/nothing", token=ada), 404, "not_found")
     want(go("GET", "/nothing"), 404, "not_found")
 
     preflight = {"Origin": SITE, "Access-Control-Request-Method": "PUT"}
-    answer = case("OPTIONS /{path}", NORMAL, go("OPTIONS", "/preferences", headers=preflight), 204)
+    answer = case("OPTIONS /v1/{path}", NORMAL, go("OPTIONS", "/v1/preferences", headers=preflight), 204)
     check(answer.headers["Access-Control-Allow-Origin"] == SITE and "PUT" in answer.headers["Access-Control-Allow-Methods"], "browser rules", dict(answer.headers))
     check("old" in sys.argv or answer.headers["Access-Control-Max-Age"] == "7200", "browsers ask again only after two hours", dict(answer.headers))
-    case("OPTIONS /{path}", WRONG, go("OPTIONS", "/preferences", headers={**preflight, "Origin": "https://evil.example"}), 403, "permission_denied")
-    want(go("GET", "/me", token=ada, headers={"Origin": "https://evil.example"}), 403, "permission_denied")
-    want(go("GET", "/apps/dm/types", headers={"Origin": "https://evil.example"}), 200)
+    case("OPTIONS /v1/{path}", WRONG, go("OPTIONS", "/v1/preferences", headers={**preflight, "Origin": "https://evil.example"}), 403, "permission_denied")
+    want(go("GET", "/v1/me", token=ada, headers={"Origin": "https://evil.example"}), 403, "permission_denied")
+    want(go("GET", "/v1/apps/dm/types", headers={"Origin": "https://evil.example"}), 200)
     cookie = {"Cookie": f"ting_session={ada}"}
-    want(go("GET", "/me", headers=cookie), 200)
-    want(go("PUT", "/silent-schedule", {"enabled": True}, headers=cookie), 403, "permission_denied")
-    want(go("PUT", "/silent-schedule", {"enabled": True}, headers={**cookie, "Origin": SITE}), 200)
+    want(go("GET", "/v1/me", headers=cookie), 200)
+    want(go("PUT", "/v1/silent-schedule", {"enabled": True}, headers=cookie), 403, "permission_denied")
+    want(go("PUT", "/v1/silent-schedule", {"enabled": True}, headers={**cookie, "Origin": SITE}), 200)
     ok("health, browser rules, unknown addresses")
 
 
@@ -120,40 +123,40 @@ def signing_in():
     print("Signing in and out", flush=True)
     head = {"Idempotency-Key": key()}
     token = slt("c:ada")
-    first = case("POST /session", NORMAL, go("POST", "/session", {"slt": token}, headers=head), 201)
+    first = case("POST /v1/session", NORMAL, go("POST", "/v1/session", {"slt": token}, headers=head), 201)
     check(first["identity"] == {"uuid": uid("c:ada"), "id": "c:ada", "kind": "carbon"}, "identity", first)
     check("HttpOnly" in first.headers["Set-Cookie"] and "Secure" in first.headers["Set-Cookie"], "the cookie is private")
-    again = want(go("POST", "/session", {"slt": token}, headers=head), 200)
+    again = want(go("POST", "/v1/session", {"slt": token}, headers=head), 200)
     check(again["session_token"] == first["session_token"], "a repeated sign-in gives the same session")
-    want(go("POST", "/session", {"slt": slt("c:ben")}, headers=head), 409, "idempotency_conflict")
-    want(go("POST", "/session", {"slt": token}, headers={"Idempotency-Key": key()}), 401, "session_expired")
-    case("POST /session", NOBODY, go("POST", "/session", {"slt": "slt_unknown"}, headers={"Idempotency-Key": key()}), 401, "session_expired")
-    case("POST /session", WRONG, go("POST", "/session", {"slt": "wrong"}, headers=head), 400, "invalid_input")
-    want(go("POST", "/session", {"slt": slt("c:ada")}), 400, "invalid_input")
-    want(go("POST", "/session", {}, headers=head), 400, "invalid_input")
-    want(go("POST", "/session", {"slt": slt("c:ada")}, headers={"Idempotency-Key": key(), "X-Ting-Timezone": "Mars/Base"}), 400, "invalid_input")
+    want(go("POST", "/v1/session", {"slt": slt("c:ben")}, headers=head), 409, "idempotency_conflict")
+    want(go("POST", "/v1/session", {"slt": token}, headers={"Idempotency-Key": key()}), 401, "session_expired")
+    case("POST /v1/session", NOBODY, go("POST", "/v1/session", {"slt": "slt_unknown"}, headers={"Idempotency-Key": key()}), 401, "session_expired")
+    case("POST /v1/session", WRONG, go("POST", "/v1/session", {"slt": "wrong"}, headers=head), 400, "invalid_input")
+    want(go("POST", "/v1/session", {"slt": slt("c:ada")}), 400, "invalid_input")
+    want(go("POST", "/v1/session", {}, headers=head), 400, "invalid_input")
+    want(go("POST", "/v1/session", {"slt": slt("c:ada")}, headers={"Idempotency-Key": key(), "X-Ting-Timezone": "Mars/Base"}), 400, "invalid_input")
 
     mine = first["session_token"]
-    check(case("GET /me", NORMAL, go("GET", "/me", token=mine), 200)["id"] == "c:ada", "me")
-    nobody("GET /me", "GET", "/me")
-    case("DELETE /session", NORMAL, go("DELETE", "/session", token=mine), 200)
-    want(go("GET", "/me", token=mine), 401, "session_expired")
-    case("DELETE /session", NOBODY, go("DELETE", "/session"), 401, "authentication_required")
+    check(case("GET /v1/me", NORMAL, go("GET", "/v1/me", token=mine), 200)["id"] == "c:ada", "me")
+    nobody("GET /v1/me", "GET", "/v1/me")
+    case("DELETE /v1/session", NORMAL, go("DELETE", "/v1/session", token=mine), 200)
+    want(go("GET", "/v1/me", token=mine), 401, "session_expired")
+    case("DELETE /v1/session", NOBODY, go("DELETE", "/v1/session"), 401, "authentication_required")
 
-    begin = case("GET /session/login", NORMAL, go("GET", "/session/login?next=/inbox"), 302)
+    begin = case("GET /v1/session/login", NORMAL, go("GET", "/v1/session/login?next=/inbox"), 302)
     check(begin.headers["Location"].startswith("https://accounts.teamofsilicons.com/authorize?") and "code_challenge=" in begin.headers["Location"],
           "the way to the sign-in page", begin.headers["Location"])
-    case("GET /session/login", WRONG, go("GET", "/session/login?next=https://evil.example"), 400, "invalid_input")
-    want(go("GET", "/session/login?popup_nonce=short"), 400, "invalid_input")
+    case("GET /v1/session/login", WRONG, go("GET", "/v1/session/login?next=https://evil.example"), 400, "invalid_input")
+    want(go("GET", "/v1/session/login?popup_nonce=short"), 400, "invalid_input")
     state = begin.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    path, cookie = f"/session/callback?state={state}&code=", {"Cookie": f"ting_login={state}"}
-    case("GET /session/callback", NOBODY, go("GET", path + slt("c:ada")), 400, "invalid_input")
-    back = case("GET /session/callback", NORMAL, go("GET", path + slt("c:ada"), headers=cookie), 303)
+    path, cookie = f"/v1/session/callback?state={state}&code=", {"Cookie": f"ting_login={state}"}
+    case("GET /v1/session/callback", NOBODY, go("GET", path + slt("c:ada")), 400, "invalid_input")
+    back = case("GET /v1/session/callback", NORMAL, go("GET", path + slt("c:ada"), headers=cookie), 303)
     check(back.headers["Location"] == SITE + "/inbox", "back to the page", back.headers["Location"])
-    case("GET /session/callback", WRONG, go("GET", "/session/callback?state=x", headers=cookie), 400, "invalid_input")
-    popup = go("GET", "/session/login?popup_nonce=" + "ab" * 32)
+    case("GET /v1/session/callback", WRONG, go("GET", "/v1/session/callback?state=x", headers=cookie), 400, "invalid_input")
+    popup = go("GET", "/v1/session/login?popup_nonce=" + "ab" * 32)
     state = popup.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    page = want(go("GET", f"/session/callback?state={state}&code={slt('c:ada')}", headers={"Cookie": f"ting_login={state}"}), 303)
+    page = want(go("GET", f"/v1/session/callback?state={state}&code={slt('c:ada')}", headers={"Cookie": f"ting_login={state}"}), 303)
     check("ab" * 32 in page.headers["Location"], "the popup's answer", page.headers["Location"])
     ok("sign-in, repeated sign-in, browser sign-in, popup and sign-out")
 
@@ -165,27 +168,27 @@ def accounts_webhook():
     def post(value, at=None, sign=True):
         raw, at = json.dumps(value).encode(), str(int(at or time.time()))
         mark = hmac.new(secret if sign else b"wrong", at.encode() + b"." + raw, hashlib.sha256).hexdigest()
-        return go("POST", "/accounts/webhook", raw=raw, headers={"X-Accounts-Timestamp": at, "X-Accounts-Signature": f"v1={mark}",
+        return go("POST", "/v1/accounts/webhook", raw=raw, headers={"X-Accounts-Timestamp": at, "X-Accounts-Signature": f"v1={mark}",
                                                                      "X-Accounts-Event-Id": "evt_1", "X-Accounts-Event-Type": "account.updated"})
-    case("POST /accounts/webhook", NORMAL, post(event), 200)
-    case("POST /accounts/webhook", NOBODY, post(event, sign=False), 403, "permission_denied")
-    case("POST /accounts/webhook", WRONG, post({**event, "app_id": "dm"}), 403, "permission_denied")
+    case("POST /v1/accounts/webhook", NORMAL, post(event), 200)
+    case("POST /v1/accounts/webhook", NOBODY, post(event, sign=False), 403, "permission_denied")
+    case("POST /v1/accounts/webhook", WRONG, post({**event, "app_id": "dm"}), 403, "permission_denied")
     want(post(event, at=time.time() - 3600), 403, "permission_denied")
-    want(go("POST", "/accounts/webhook", event), 403, "permission_denied")
+    want(go("POST", "/v1/accounts/webhook", event), 403, "permission_denied")
     ok("events from Accounts need a fresh and right signature")
 
 
 def types():
     print("Apps and types", flush=True)
-    rows = case("GET /apps", NORMAL, go("GET", "/apps", token=ada), 200)["items"]
+    rows = case("GET /v1/apps", NORMAL, go("GET", "/v1/apps", token=ada), 200)["items"]
     check({r["app_id"]: r["can_manage_tings"] for r in rows} == {"dm": True, "hook": True, "silicon-cells": False}, "apps", rows)
-    nobody("GET /apps", "GET", "/apps")
-    case("GET /apps", WRONG, go("GET", "/apps?limit=0", token=ada), 400, "invalid_input")
+    nobody("GET /v1/apps", "GET", "/v1/apps")
+    case("GET /v1/apps", WRONG, go("GET", "/v1/apps?limit=0", token=ada), 400, "invalid_input")
 
-    path = "/apps/dm/types"
+    path = "/v1/apps/dm/types"
     schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
     new = {"type": "dm.counted", "description": "Something was counted 🎉", "schema": schema}
-    route = "POST /apps/{app}/types"
+    route = "POST /v1/apps/{app}/types"
     case(route, NORMAL, go("POST", path, new, ada), 201)
     want(go("POST", path, new, ada), 200)
     want(go("POST", path, {**new, "description": "other"}, ada), 409, "type_exists")
@@ -200,76 +203,76 @@ def types():
     want(go("POST", path, {**new, "extra": 1}, ada), 400, "invalid_input")
     want(go("POST", path, raw=b'{"type":"dm.a","type":"dm.b"}', token=ada), 400, "invalid_input")
 
-    route = "PATCH /apps/{app}/types/{type}"
+    route = "PATCH /v1/apps/{app}/types/{type}"
     case(route, NORMAL, go("PATCH", path + "/dm.counted", {"description": "Counted"}, ada), 200)
     nobody(route, "PATCH", path + "/dm.counted", {"description": "x"})
     case(route, OTHER, go("PATCH", path + "/dm.counted", {"description": "x"}, ben), 403, "permission_denied")
     case(route, WRONG, go("PATCH", path + "/dm.counted", {}, ada), 400, "invalid_input")
     want(go("PATCH", path + "/dm.unknown", {"description": "x"}, ada), 404, "not_found")
 
-    route = "GET /apps/{app}/types"
+    route = "GET /v1/apps/{app}/types"
     rows = case(route, NORMAL, go("GET", path), 200)["items"]
     check(any(t["type"] == "dm.counted" and t["description"] == "Counted" and t["schema"] == schema for t in rows), "the changed type", rows)
     page = want(go("GET", path + "?limit=1"), 200)
     want(go("GET", f"{path}?limit=1&cursor={page['next_cursor']}"), 200)
-    case(route, WRONG, go("GET", "/apps/NOT-AN-APP/types"), 400, "invalid_input")
+    case(route, WRONG, go("GET", "/v1/apps/NOT-AN-APP/types"), 400, "invalid_input")
     want(go("GET", path + "?cursor=unknown"), 400, "invalid_cursor")
     ok("apps, and types by their authors and by the app itself")
 
 
 def subscriptions():
     print("Subscriptions", flush=True)
-    route = "POST /subscriptions"
+    route = "POST /v1/subscriptions"
     delegated = lambda who, app="dm": app_token(app, "subscriptions.register", user=who)
     body = {"app_id": "dm", "for": "c:ada"}
-    one = case(route, NORMAL, go("POST", "/subscriptions", body, delegated("c:ada")), 201)["id"]
-    want(go("POST", "/subscriptions", {"app_id": "dm"}, delegated("c:ada")), 200)
-    case(route, NOBODY, go("POST", "/subscriptions", body), 403, "permission_denied")
-    want(go("POST", "/subscriptions", body, app_token("dm", "subscriptions.register")), 403, "permission_denied")
-    case(route, OTHER, go("POST", "/subscriptions", body, delegated("c:ben")), 403, "permission_denied")
-    want(go("POST", "/subscriptions", body, delegated("c:ada", "hook")), 403, "permission_denied")
-    case(route, WRONG, go("POST", "/subscriptions", {"for": "c:ada"}, delegated("c:ada")), 400, "invalid_input")
-    want(go("POST", "/subscriptions", {"app_id": "dm", "for": "ada"}, delegated("c:ada")), 400, "invalid_input")
+    one = case(route, NORMAL, go("POST", "/v1/subscriptions", body, delegated("c:ada")), 201)["id"]
+    want(go("POST", "/v1/subscriptions", {"app_id": "dm"}, delegated("c:ada")), 200)
+    case(route, NOBODY, go("POST", "/v1/subscriptions", body), 403, "permission_denied")
+    want(go("POST", "/v1/subscriptions", body, app_token("dm", "subscriptions.register")), 403, "permission_denied")
+    case(route, OTHER, go("POST", "/v1/subscriptions", body, delegated("c:ben")), 403, "permission_denied")
+    want(go("POST", "/v1/subscriptions", body, delegated("c:ada", "hook")), 403, "permission_denied")
+    case(route, WRONG, go("POST", "/v1/subscriptions", {"for": "c:ada"}, delegated("c:ada")), 400, "invalid_input")
+    want(go("POST", "/v1/subscriptions", {"app_id": "dm", "for": "ada"}, delegated("c:ada")), 400, "invalid_input")
 
-    route = "GET /subscriptions"
-    rows = case(route, NORMAL, go("GET", "/subscriptions?app_id=dm&for=c:ada", token=ada), 200)["items"]
+    route = "GET /v1/subscriptions"
+    rows = case(route, NORMAL, go("GET", "/v1/subscriptions?app_id=dm&for=c:ada", token=ada), 200)["items"]
     check([r["id"] for r in rows] == [one] and rows[0]["active"], "own subscriptions", rows)
-    nobody(route, "GET", "/subscriptions")
-    case(route, OTHER, go("GET", "/subscriptions?for=c:ada", token=ben), 404, "not_found")
-    case(route, WRONG, go("GET", "/subscriptions?limit=many", token=ada), 400, "invalid_input")
-    want(go("GET", "/subscriptions?limit=1&limit=2", token=ada), 400, "invalid_input")
+    nobody(route, "GET", "/v1/subscriptions")
+    case(route, OTHER, go("GET", "/v1/subscriptions?for=c:ada", token=ben), 404, "not_found")
+    case(route, WRONG, go("GET", "/v1/subscriptions?limit=many", token=ada), 400, "invalid_input")
+    want(go("GET", "/v1/subscriptions?limit=1&limit=2", token=ada), 400, "invalid_input")
 
-    path = f"/subscriptions/{one}/required-delivery"
+    path = f"/v1/subscriptions/{one}/required-delivery"
     for method, body in (("GET", None), ("PUT", {"enabled": True})):
-        route = f"{method} /subscriptions/{{id}}/required-delivery"
+        route = f"{method} /v1/subscriptions/{{id}}/required-delivery"
         case(route, NORMAL, go(method, path, body, ada), 200)
         nobody(route, method, path, body)
         case(route, OTHER, go(method, path, body, ben), 404, "not_found")
-    case("PUT /subscriptions/{id}/required-delivery", WRONG, go("PUT", path, {"enabled": "yes"}, ada), 400, "invalid_input")
-    case("GET /subscriptions/{id}/required-delivery", WRONG, go("GET", path + "?x=1", token=ada), 400, "invalid_input")
+    case("PUT /v1/subscriptions/{id}/required-delivery", WRONG, go("PUT", path, {"enabled": "yes"}, ada), 400, "invalid_input")
+    case("GET /v1/subscriptions/{id}/required-delivery", WRONG, go("GET", path + "?x=1", token=ada), 400, "invalid_input")
     check(want(go("GET", path, token=ada), 200)["enabled"] is True, "required delivery is on")
 
-    route, read = "POST /subscriptions/query", app_token("dm", "subscriptions.read")
-    rows = case(route, NORMAL, go("POST", "/subscriptions/query", {"app_id": "dm", "for": "c:ada", "limit": 50}, read), 200)["items"]
+    route, read = "POST /v1/subscriptions/query", app_token("dm", "subscriptions.read")
+    rows = case(route, NORMAL, go("POST", "/v1/subscriptions/query", {"app_id": "dm", "for": "c:ada", "limit": 50}, read), 200)["items"]
     check(len(rows) == 1 and rows[0]["required_delivery"] is True, "the app's subscriptions", rows)
-    case(route, NOBODY, go("POST", "/subscriptions/query", {"app_id": "dm"}), 403, "permission_denied")
-    case(route, OTHER, go("POST", "/subscriptions/query", {"app_id": "dm"}, app_token("hook", "subscriptions.read")), 403, "permission_denied")
-    case(route, WRONG, go("POST", "/subscriptions/query", {"app_id": "dm", "limit": 101}, read), 400, "invalid_input")
+    case(route, NOBODY, go("POST", "/v1/subscriptions/query", {"app_id": "dm"}), 403, "permission_denied")
+    case(route, OTHER, go("POST", "/v1/subscriptions/query", {"app_id": "dm"}, app_token("hook", "subscriptions.read")), 403, "permission_denied")
+    case(route, WRONG, go("POST", "/v1/subscriptions/query", {"app_id": "dm", "limit": 101}, read), 400, "invalid_input")
 
-    route, revoke = "POST /subscriptions/revoke", app_token("dm", "subscriptions.revoke")
+    route, revoke = "POST /v1/subscriptions/revoke", app_token("dm", "subscriptions.revoke")
     two = allow("dm", "c:eve")
-    case(route, OTHER, go("POST", "/subscriptions/revoke", {"id": two}, app_token("hook", "subscriptions.revoke")), 404, "not_found")
-    case(route, NOBODY, go("POST", "/subscriptions/revoke", {"id": two}), 403, "permission_denied")
-    case(route, WRONG, go("POST", "/subscriptions/revoke", {}, revoke), 400, "invalid_input")
-    check(case(route, NORMAL, go("POST", "/subscriptions/revoke", {"app_id": "dm", "id": two}, revoke), 200)["active"] is False, "revoked")
+    case(route, OTHER, go("POST", "/v1/subscriptions/revoke", {"id": two}, app_token("hook", "subscriptions.revoke")), 404, "not_found")
+    case(route, NOBODY, go("POST", "/v1/subscriptions/revoke", {"id": two}), 403, "permission_denied")
+    case(route, WRONG, go("POST", "/v1/subscriptions/revoke", {}, revoke), 400, "invalid_input")
+    check(case(route, NORMAL, go("POST", "/v1/subscriptions/revoke", {"app_id": "dm", "id": two}, revoke), 200)["active"] is False, "revoked")
     want(send("c:eve", {}), 403, "recipient_not_registered")
 
-    route = "DELETE /subscriptions/{id}"
+    route = "DELETE /v1/subscriptions/{id}"
     three = allow("hook", "c:ada")
-    nobody(route, "DELETE", f"/subscriptions/{three}")
-    case(route, OTHER, go("DELETE", f"/subscriptions/{three}", token=ben), 404, "not_found")
-    case(route, NORMAL, go("DELETE", f"/subscriptions/{three}", token=ada), 200)
-    route = "PUT /subscriptions/{id}"
+    nobody(route, "DELETE", f"/v1/subscriptions/{three}")
+    case(route, OTHER, go("DELETE", f"/v1/subscriptions/{three}", token=ben), 404, "not_found")
+    case(route, NORMAL, go("DELETE", f"/v1/subscriptions/{three}", token=ada), 200)
+    route = "PUT /v1/subscriptions/{id}"
     if "old" in sys.argv:
         done[route] = {NORMAL, NOBODY, OTHER, WRONG}
     else:
@@ -280,15 +283,15 @@ def subscriptions():
 
 def stays_off(route, sid):
     """Ada switched "hook" off. Whatever the app does, only Ada can switch it on again."""
-    path, on = f"/subscriptions/{sid}", {"active": True}
+    path, on = f"/v1/subscriptions/{sid}", {"active": True}
     add_type("hook", "hook.eventReceived")
     hook = lambda: send("c:ada", {}, app="hook", kind="hook.eventReceived", copy=2)
     before = len(inbox(ada))
     for _ in range(2):
         check(want(hook(), 202)["status"] == "blocked", "the app is blocked")
-        again = want(go("POST", "/subscriptions", {"app_id": "hook"}, app_token("hook", "subscriptions.register", user="c:ada")), 200)
+        again = want(go("POST", "/v1/subscriptions", {"app_id": "hook"}, app_token("hook", "subscriptions.register", user="c:ada")), 200)
         check(again["id"] == sid and again["active"] is False, "an app cannot switch itself on again", again)
-        want(go("POST", "/subscriptions/revoke", {"id": sid}, app_token("hook", "subscriptions.revoke")), 200)
+        want(go("POST", "/v1/subscriptions/revoke", {"id": sid}, app_token("hook", "subscriptions.revoke")), 200)
     nobody(route, "PUT", path, on)
     case(route, OTHER, go("PUT", path, on, ben), 404, "not_found")
     want(go("PUT", path, on, app_token("hook", "subscriptions.register", user="c:ada")), 401)
@@ -303,7 +306,7 @@ def stays_off(route, sid):
 
 def sending():
     print("Sending, inbox and sent history", flush=True)
-    route = "POST /tings"
+    route = "POST /v1/tings"
     text = {"text": "Grüße 👋 " + "x" * 5000, "deep": [{"a": None, "b": 1.5, "c": 12345678901234567890}], "nul": "a\u0000b"}
     first = case(route, NORMAL, send("c:ada", text, metadata={"m": 1}, **{"from": "c:ben"}), 202)
     check(first["status"] == "accepted" and first["silent"] is False, "accepted", first)
@@ -312,7 +315,7 @@ def sending():
     check(a.body == b.body, "the same key gives the same answer, for the handle and the number", f"{a}\n{b}")
     want(send("c:ada", {"n": 2}, k=k), 409, "idempotency_conflict")
     want(send("c:ada", {}, delivery="required"), 202)
-    case(route, NOBODY, go("POST", "/tings", {"type": "dm.messageReceived", "for": "c:ada", "key": key(), "data": {}}), 403, "permission_denied")
+    case(route, NOBODY, go("POST", "/v1/tings", {"type": "dm.messageReceived", "for": "c:ada", "key": key(), "data": {}}), 403, "permission_denied")
     case(route, OTHER, send("c:ada", {}, token=app_token("hook", "tings.send")), 403, "permission_denied")
     want(send("c:ada", {}, token=app_token("dm", "tings.read")), 403, "permission_denied")
     want(send("c:ada", {}, token=app_token("dm", "tings.send", to="hook")), 403, "permission_denied")
@@ -326,64 +329,64 @@ def sending():
     want(send("c:ada", {}, k="x" * 201), 400, "invalid_input")
     want(send("c:ada", {}, session_id="recv_unknown"), 409, "session_gone")
     want(send("c:ada", {}, delivery="maybe"), 400, "invalid_input")
-    want(go("POST", "/tings", raw=b"not json", token=app_token("dm", "tings.send")), 400)
-    want(go("POST", "/tings", raw=b"{}", token=app_token("dm", "tings.send"), headers={"Content-Type": "text/plain"}), 400, "invalid_input")
+    want(go("POST", "/v1/tings", raw=b"not json", token=app_token("dm", "tings.send")), 400)
+    want(go("POST", "/v1/tings", raw=b"{}", token=app_token("dm", "tings.send"), headers={"Content-Type": "text/plain"}), 400, "invalid_input")
     want(send("c:ada", {"big": "x" * 270_000}), 413, "payload_too_large")
     want(send("c:ada", {"big": "x" * 1_100_000}), 413, "payload_too_large")
 
-    path = "/inbox/" + first["id"]
-    route = "GET /inbox/{id}"
+    path = "/v1/inbox/" + first["id"]
+    route = "GET /v1/inbox/{id}"
     whole = case(route, NORMAL, go("GET", path, token=ada), 200)
     check(whole["data"] == text and whole["metadata"] == {"m": 1} and whole["from"] == uid("c:ben") and whole["for"] == uid("c:ada")
           and whole["read"] is False and whole["created_at"] == first["created_at"], "the ting exactly as it was sent", whole)
     nobody(route, "GET", path)
     case(route, OTHER, go("GET", path, token=ben), 404, "not_found")
 
-    route = "GET /inbox"
-    page = case(route, NORMAL, go("GET", "/inbox?app_id=dm&type=dm.messageReceived&read=false&silent=false&limit=2", token=ada), 200)
-    more = want(go("GET", "/inbox?app_id=dm&type=dm.messageReceived&read=false&silent=false&limit=2&cursor=" + page["next_cursor"], token=ada), 200)
+    route = "GET /v1/inbox"
+    page = case(route, NORMAL, go("GET", "/v1/inbox?app_id=dm&type=dm.messageReceived&read=false&silent=false&limit=2", token=ada), 200)
+    more = want(go("GET", "/v1/inbox?app_id=dm&type=dm.messageReceived&read=false&silent=false&limit=2&cursor=" + page["next_cursor"], token=ada), 200)
     ids = [t["id"] for t in page["items"] + more["items"]]
     check(len(set(ids)) == 3 and ids[-1] == first["id"], "newest first, page by page", ids)
-    nobody(route, "GET", "/inbox")
-    check(case(route, OTHER, go("GET", "/inbox", token=ben), 200)["items"] == [], "somebody else sees only their own")
-    want(go("GET", "/inbox?limit=2&cursor=" + page["next_cursor"], token=ben), 400, "invalid_cursor")
-    case(route, WRONG, go("GET", "/inbox?read=perhaps", token=ada), 400, "invalid_input")
-    want(go("GET", "/inbox?limit=101", token=ada), 400, "invalid_input")
-    want(go("GET", "/inbox?color=red", token=ada), 400, "invalid_input")
+    nobody(route, "GET", "/v1/inbox")
+    check(case(route, OTHER, go("GET", "/v1/inbox", token=ben), 200)["items"] == [], "somebody else sees only their own")
+    want(go("GET", "/v1/inbox?limit=2&cursor=" + page["next_cursor"], token=ben), 400, "invalid_cursor")
+    case(route, WRONG, go("GET", "/v1/inbox?read=perhaps", token=ada), 400, "invalid_input")
+    want(go("GET", "/v1/inbox?limit=101", token=ada), 400, "invalid_input")
+    want(go("GET", "/v1/inbox?color=red", token=ada), 400, "invalid_input")
 
-    route, body = "POST /inbox/read", {"message_ids": [first["id"]]}
-    case(route, OTHER, go("POST", "/inbox/read", body, ben), 404, "not_found")
-    nobody(route, "POST", "/inbox/read", body)
-    case(route, WRONG, go("POST", "/inbox/read", {"message_ids": []}, ada), 400, "invalid_input")
-    want(go("POST", "/inbox/read", {"message_ids": [f"msg_{n}" for n in range(101)]}, ada), 400, "invalid_input")
-    case(route, NORMAL, go("POST", "/inbox/read", body, ada), 200)
+    route, body = "POST /v1/inbox/read", {"message_ids": [first["id"]]}
+    case(route, OTHER, go("POST", "/v1/inbox/read", body, ben), 404, "not_found")
+    nobody(route, "POST", "/v1/inbox/read", body)
+    case(route, WRONG, go("POST", "/v1/inbox/read", {"message_ids": []}, ada), 400, "invalid_input")
+    want(go("POST", "/v1/inbox/read", {"message_ids": [f"msg_{n}" for n in range(101)]}, ada), 400, "invalid_input")
+    case(route, NORMAL, go("POST", "/v1/inbox/read", body, ada), 200)
     check(want(go("GET", path, token=ada), 200)["read"] is True, "it is read now")
 
-    route, read = "POST /sent/query", app_token("dm", "tings.read")
-    rows = case(route, NORMAL, go("POST", "/sent/query", {"app_id": "dm", "for": "c:ada", "limit": 100}, read), 200)["items"]
+    route, read = "POST /v1/sent/query", app_token("dm", "tings.read")
+    rows = case(route, NORMAL, go("POST", "/v1/sent/query", {"app_id": "dm", "for": "c:ada", "limit": 100}, read), 200)["items"]
     check(len(rows) == 3, "the app's list", rows)
-    whole = want(go("POST", "/sent/query", {"app_id": "dm", "id": first["id"]}, read), 200)
+    whole = want(go("POST", "/v1/sent/query", {"app_id": "dm", "id": first["id"]}, read), 200)
     check(whole["data"] == text and whole["deliveries"] == [], "one of them completely", whole)
-    case(route, NOBODY, go("POST", "/sent/query", {"app_id": "dm"}), 403, "permission_denied")
-    case(route, OTHER, go("POST", "/sent/query", {"app_id": "hook", "id": first["id"]}, app_token("hook", "tings.read")), 404, "not_found")
-    case(route, WRONG, go("POST", "/sent/query", {"app_id": "dm", "read": "x"}, read), 400, "invalid_input")
+    case(route, NOBODY, go("POST", "/v1/sent/query", {"app_id": "dm"}), 403, "permission_denied")
+    case(route, OTHER, go("POST", "/v1/sent/query", {"app_id": "hook", "id": first["id"]}, app_token("hook", "tings.read")), 404, "not_found")
+    case(route, WRONG, go("POST", "/v1/sent/query", {"app_id": "dm", "read": "x"}, read), 400, "invalid_input")
 
-    route, update = "POST /sent/read", app_token("dm", "tings.read.update")
+    route, update = "POST /v1/sent/read", app_token("dm", "tings.read.update")
     body = {"app_id": "dm", "message_ids": [first["id"]], "read": False, "key": key()}
-    case(route, NORMAL, go("POST", "/sent/read", body, update), 200)
-    want(go("POST", "/inbox/read", {"message_ids": [first["id"]]}, ada), 200)
-    want(go("POST", "/sent/read", body, update), 200)
+    case(route, NORMAL, go("POST", "/v1/sent/read", body, update), 200)
+    want(go("POST", "/v1/inbox/read", {"message_ids": [first["id"]]}, ada), 200)
+    want(go("POST", "/v1/sent/read", body, update), 200)
     check(want(go("GET", path, token=ada), 200)["read"] is True, "a repeated call changes nothing any more")
-    want(go("POST", "/sent/read", {**body, "read": True}, update), 409, "idempotency_conflict")
-    case(route, NOBODY, go("POST", "/sent/read", body), 403, "permission_denied")
-    case(route, OTHER, go("POST", "/sent/read", {**body, "app_id": "hook"}, app_token("hook", "tings.read.update")), 404, "not_found")
-    case(route, WRONG, go("POST", "/sent/read", {**body, "read": None}, update), 400, "invalid_input")
+    want(go("POST", "/v1/sent/read", {**body, "read": True}, update), 409, "idempotency_conflict")
+    case(route, NOBODY, go("POST", "/v1/sent/read", body), 403, "permission_denied")
+    case(route, OTHER, go("POST", "/v1/sent/read", {**body, "app_id": "hook"}, app_token("hook", "tings.read.update")), 404, "not_found")
+    case(route, WRONG, go("POST", "/v1/sent/read", {**body, "read": None}, update), 400, "invalid_input")
     ok("sending with every refusal, inbox, reading, and the app's own history")
 
 
 def many_at_once():
     print("Many tings in one call", flush=True)
-    route, path, token = "POST /tings/batch", "/tings/batch", app_token("dm", "tings.send")
+    route, path, token = "POST /v1/tings/batch", "/v1/tings/batch", app_token("dm", "tings.send")
 
     def one(to, n, **more):
         return {"type": "dm.messageReceived", "for": to, "key": key(), "data": {"n": n}, **more}
@@ -414,7 +417,7 @@ def many_at_once():
                     (409, "session_gone"), (403, "permission_denied"), (400, "invalid_input"), (403, "permission_denied"), (400, "invalid_input"), (400, "invalid_input"), (409, "idempotency_conflict"),
                     (202, None)], "each gets the answer of a single send", found)
     check(results[5]["ting"] == results[6]["ting"], "the same key twice is one ting", results[5:7])
-    newest = want(go("GET", "/inbox?limit=4", token=ada), 200)["items"]
+    newest = want(go("GET", "/v1/inbox?limit=4", token=ada), 200)["items"]
     check([t["data"]["n"] for t in newest] == [15, 6, 1, 99] and newest[0]["from"] == uid("c:ben"), "only the accepted ones are stored", newest)
 
     body = {"tings": [one("c:ada", 1)]}
@@ -431,59 +434,91 @@ def many_at_once():
     ok("100 tings in one call: in order, once, each with its own answer")
 
 
+def nobody_learns_who_exists():
+    """Without a good proof Accounts is not asked about anybody, and an existing account gets the same answer as an unknown one."""
+    lookups = lambda: sum(n for name, n in stand_in("/_seen").items() if name.startswith("GET /v1/accounts/"))
+    ting = lambda who: {"type": "dm.messageReceived", "for": who, "from": who, "key": "k", "data": {}}
+    query = lambda who: {"app_id": "dm", "for": who}
+    bodies = {"/v1/tings": ting, "/v1/tings/batch": lambda who: {"tings": [ting(who)]}}
+    before = lookups()
+    for path in ("/v1/tings", "/v1/tings/batch", "/v1/subscriptions", "/v1/subscriptions/query", "/v1/subscriptions/revoke", "/v1/sent/query", "/v1/sent/read"):
+        for proof in (None, "sap_unknown", app_token("dm", "types.manage"), app_token("dm", "tings.send", to="hook")):
+            there, unknown = (want(go("POST", path, bodies.get(path, query)(who), proof), 403, "permission_denied") for who in ("c:ada", "c:nobody"))
+            check(there.body == unknown.body, "the answer does not say who exists", f"{there}\n{unknown}")
+    line = Live(1)
+    there, unknown = (line.ask("send", proof_token="sap_unknown", body=json.dumps(ting(who)))["error"] for who in ("c:ada", "c:nobody"))
+    check(there == unknown and there["code"] == "permission_denied", "nor does a live connection", (there, unknown))
+    line.close()
+    check(lookups() == before, "Accounts was not asked about anybody", f"{before} -> {lookups()}")
+    ok("without a good proof nobody is looked up, and no answer says who exists")
+
+
+def asked_once():
+    """Accounts is asked once about a sign-in, and what it says about a sign-out counts at once."""
+    questions = lambda: stand_in("/_seen").get("POST /v1/oauth/introspect", 0)
+    mine, before = sign_in("c:finn"), questions()
+    for n in range(40):
+        want(go("GET", "/v1/me", token=mine), 200)
+    check(questions() - before <= 2, "one question from each copy", questions() - before)
+    stand_in("/_sign_out", "c:finn")
+    for copy in (1, 2):
+        until("the sign-out counts", lambda: call("GET", "/v1/me", token=mine, copy=copy).code == "session_expired", 5)
+    ok("40 requests with one sign-in ask Accounts once from each copy, and a sign-out at Accounts reaches both")
+
+
 def settings():
     print("Preferences and the daily digest", flush=True)
-    path, rule = "/preferences", {"app_id": "dm", "type": "dm.messageReceived", "mode": "silent"}
-    case("PUT /preferences", NORMAL, go("PUT", path, rule, ada), 200)
+    path, rule = "/v1/preferences", {"app_id": "dm", "type": "dm.messageReceived", "mode": "silent"}
+    case("PUT /v1/preferences", NORMAL, go("PUT", path, rule, ada), 200)
     want(go("PUT", path, {"from": "c:ben", "mode": "blocked"}, ada), 200)
-    rows = case("GET /preferences", NORMAL, go("GET", path, token=ada), 200)["items"]
+    rows = case("GET /v1/preferences", NORMAL, go("GET", path, token=ada), 200)["items"]
     check(sorted(r["mode"] for r in rows) == ["blocked", "silent"], "both rules", rows)
     check(want(go("GET", path + "?mode=silent", token=ada), 200)["items"][0]["type"] == "dm.messageReceived", "filtered")
     check(want(send("c:ada", {}), 202)["mode"] == "silent", "a silent type")
     check(want(send("c:ada", {}, **{"from": "c:ben"}), 202)["status"] == "blocked", "a blocked sender")
-    check(case("GET /preferences", OTHER, go("GET", path, token=ben), 200)["items"] == [], "somebody else has none")
-    case("PUT /preferences", OTHER, go("PUT", path, rule, ben), 200)
-    case("DELETE /preferences", OTHER, go("DELETE", path + "?app_id=dm&type=dm.messageReceived", token=ben), 200)
+    check(case("GET /v1/preferences", OTHER, go("GET", path, token=ben), 200)["items"] == [], "somebody else has none")
+    case("PUT /v1/preferences", OTHER, go("PUT", path, rule, ben), 200)
+    case("DELETE /v1/preferences", OTHER, go("DELETE", path + "?app_id=dm&type=dm.messageReceived", token=ben), 200)
     check(len(want(go("GET", path, token=ada), 200)["items"]) == 2, "what somebody else sets or removes is only theirs")
-    nobody("GET /preferences", "GET", path)
-    nobody("PUT /preferences", "PUT", path, rule)
-    nobody("DELETE /preferences", "DELETE", path + "?app_id=dm")
-    case("GET /preferences", WRONG, go("GET", path + "?color=red", token=ada), 400, "invalid_input")
-    case("PUT /preferences", WRONG, go("PUT", path, {**rule, "mode": "loud"}, ada), 400, "invalid_input")
+    nobody("GET /v1/preferences", "GET", path)
+    nobody("PUT /v1/preferences", "PUT", path, rule)
+    nobody("DELETE /v1/preferences", "DELETE", path + "?app_id=dm")
+    case("GET /v1/preferences", WRONG, go("GET", path + "?color=red", token=ada), 400, "invalid_input")
+    case("PUT /v1/preferences", WRONG, go("PUT", path, {**rule, "mode": "loud"}, ada), 400, "invalid_input")
     want(go("PUT", path, {**rule, "app_id": "hook"}, ada), 400, "invalid_input")
-    case("DELETE /preferences", WRONG, go("DELETE", path, token=ada), 400, "invalid_input")
-    case("DELETE /preferences", NORMAL, go("DELETE", path + "?app_id=dm&type=dm.messageReceived", token=ada), 200)
+    case("DELETE /v1/preferences", WRONG, go("DELETE", path, token=ada), 400, "invalid_input")
+    case("DELETE /v1/preferences", NORMAL, go("DELETE", path + "?app_id=dm&type=dm.messageReceived", token=ada), 200)
     want(go("DELETE", path + "?from=c:ben", token=ada), 200)
     check(want(go("GET", path, token=ada), 200)["items"] == [], "no rules left")
 
-    path = "/silent-schedule"
-    case("GET /silent-schedule", NORMAL, go("GET", path, token=ada), 200)
+    path = "/v1/silent-schedule"
+    case("GET /v1/silent-schedule", NORMAL, go("GET", path, token=ada), 200)
     set_to = {"enabled": True, "time": "18:30", "timezone": "Asia/Kolkata"}
-    changed = case("PUT /silent-schedule", NORMAL, go("PUT", path, set_to, ada), 200)
+    changed = case("PUT /v1/silent-schedule", NORMAL, go("PUT", path, set_to, ada), 200)
     check(all(changed[k] == v for k, v in set_to.items()), "the new schedule", changed)
-    theirs = case("GET /silent-schedule", OTHER, go("GET", path, token=ben), 200)
+    theirs = case("GET /v1/silent-schedule", OTHER, go("GET", path, token=ben), 200)
     check(theirs["timezone"] != "Asia/Kolkata", "somebody else has their own", theirs)
-    case("PUT /silent-schedule", OTHER, go("PUT", path, {"enabled": False}, ben), 200)
+    case("PUT /v1/silent-schedule", OTHER, go("PUT", path, {"enabled": False}, ben), 200)
     check(want(go("GET", path, token=ada), 200)["enabled"] is True, "ada's stays on")
-    want(go("GET", "/me", token=ada, headers={"X-Ting-Timezone": "Europe/Berlin"}), 200)
+    want(go("GET", "/v1/me", token=ada, headers={"X-Ting-Timezone": "Europe/Berlin"}), 200)
     check(want(go("GET", path, token=ada), 200)["timezone"] == "Asia/Kolkata", "a detected time zone never replaces a chosen one")
-    nobody("GET /silent-schedule", "GET", path)
-    nobody("PUT /silent-schedule", "PUT", path, set_to)
-    case("GET /silent-schedule", WRONG, go("GET", path + "?x=1", token=ada), 400, "invalid_input")
-    case("PUT /silent-schedule", WRONG, go("PUT", path, {"time": "25:00"}, ada), 400, "invalid_input")
+    nobody("GET /v1/silent-schedule", "GET", path)
+    nobody("PUT /v1/silent-schedule", "PUT", path, set_to)
+    case("GET /v1/silent-schedule", WRONG, go("GET", path + "?x=1", token=ada), 400, "invalid_input")
+    case("PUT /v1/silent-schedule", WRONG, go("PUT", path, {"time": "25:00"}, ada), 400, "invalid_input")
     want(go("PUT", path, {"timezone": "Mars/Base"}, ada), 400, "invalid_input")
     ok("allowed, silent and blocked, by app, type and sender; the schedule of the digest")
 
 
 def connections(subscription):
     print("Live connections and webhooks", flush=True)
-    route = "GET /ws"
+    route = "GET /v1/ws"
     line = Live(1)
     case(route, NORMAL)
     # This answer comes from the web framework, as plain text.
-    want(go("GET", "/ws?protocol=v1"), [400, 426])
+    want(go("GET", "/v1/ws?protocol=v1"), [400, 426])
     case(route, WRONG)
-    check(Live(2, "/ws?protocol=v9").status in (400, 426), "an unknown protocol is refused")
+    check(Live(2, "/v1/ws?protocol=v9").status in (400, 426), "an unknown protocol is refused")
     check(Live(2, headers={"Origin": "https://evil.example"}).status == 403, "an unknown website is refused")
 
     route = "ws register"
@@ -497,11 +532,11 @@ def connections(subscription):
     check(answer["op"] == "registered" and answer["for"] == uid("c:ada") and answer["session_id"] == line.id, "register", answer)
     case(route, NORMAL)
 
-    rows = case("GET /sessions", NORMAL, go("GET", "/sessions", token=ada), 200)["items"]
+    rows = case("GET /v1/sessions", NORMAL, go("GET", "/v1/sessions", token=ada), 200)["items"]
     check(line.id in json.dumps(rows), "the own connections", rows)
-    check(line.id not in json.dumps(case("GET /sessions", OTHER, go("GET", "/sessions", token=ben), 200).body), "not somebody else's")
-    nobody("GET /sessions", "GET", "/sessions")
-    case("GET /sessions", WRONG, go("GET", "/sessions?limit=0", token=ada), 400, "invalid_input")
+    check(line.id not in json.dumps(case("GET /v1/sessions", OTHER, go("GET", "/v1/sessions", token=ben), 200).body), "not somebody else's")
+    nobody("GET /v1/sessions", "GET", "/v1/sessions")
+    case("GET /v1/sessions", WRONG, go("GET", "/v1/sessions?limit=0", token=ada), 400, "invalid_input")
 
     route = "ws send"
     body = lambda **more: json.dumps({"type": "dm.messageReceived", "for": "c:ada", "key": key(), "data": {"by": "socket"}, **more})
@@ -529,23 +564,23 @@ def connections(subscription):
     check(browser.ask("watch_inbox")["op"] == "watching_inbox", "a browser watches with its cookie")
     browser.close()
 
-    route, first = "POST /webhooks", {"Idempotency-Key": key()}
+    route, first = "POST /v1/webhooks", {"Idempotency-Key": key()}
     bens = Live(2)
     check(bens.ask("subscribe", session_token=ben, webhook_ids=[])["op"] == "subscribed", "ben's connection")
-    made = case(route, NORMAL, go("POST", "/webhooks", {"receiver_id": line.id}, ada, headers=first), 201)
+    made = case(route, NORMAL, go("POST", "/v1/webhooks", {"receiver_id": line.id}, ada, headers=first), 201)
     hook = made["id"]
-    check(want(go("POST", "/webhooks", {"receiver_id": line.id}, ada, headers=first), 200)["id"] == hook, "a repeated call gives the same webhook")
-    want(go("POST", "/webhooks", {"receiver_id": bens.id}, ada, headers=first), 409, "idempotency_conflict")
-    nobody(route, "POST", "/webhooks", {"receiver_id": line.id})
-    case(route, OTHER, go("POST", "/webhooks", {"receiver_id": line.id}, ben, headers={"Idempotency-Key": key()}), 403, "permission_denied")
-    case(route, WRONG, go("POST", "/webhooks", {"receiver_id": line.id}, ada), 400, "invalid_input")
-    want(go("POST", "/webhooks", {"receiver_id": "recv_unknown"}, ada, headers={"Idempotency-Key": key()}), 409, "receiver_gone")
+    check(want(go("POST", "/v1/webhooks", {"receiver_id": line.id}, ada, headers=first), 200)["id"] == hook, "a repeated call gives the same webhook")
+    want(go("POST", "/v1/webhooks", {"receiver_id": bens.id}, ada, headers=first), 409, "idempotency_conflict")
+    nobody(route, "POST", "/v1/webhooks", {"receiver_id": line.id})
+    case(route, OTHER, go("POST", "/v1/webhooks", {"receiver_id": line.id}, ben, headers={"Idempotency-Key": key()}), 403, "permission_denied")
+    case(route, WRONG, go("POST", "/v1/webhooks", {"receiver_id": line.id}, ada), 400, "invalid_input")
+    want(go("POST", "/v1/webhooks", {"receiver_id": "recv_unknown"}, ada, headers={"Idempotency-Key": key()}), 409, "receiver_gone")
 
-    rows = case("GET /webhooks", NORMAL, go("GET", "/webhooks", token=ada), 200)["items"]
+    rows = case("GET /v1/webhooks", NORMAL, go("GET", "/v1/webhooks", token=ada), 200)["items"]
     check([h["id"] for h in rows] == [hook] and rows[0]["state"] == "connected", "the webhook", rows)
-    check(case("GET /webhooks", OTHER, go("GET", "/webhooks", token=ben), 200)["items"] == [], "not somebody else's")
-    nobody("GET /webhooks", "GET", "/webhooks")
-    case("GET /webhooks", WRONG, go("GET", "/webhooks?limit=0", token=ada), 400, "invalid_input")
+    check(case("GET /v1/webhooks", OTHER, go("GET", "/v1/webhooks", token=ben), 200)["items"] == [], "not somebody else's")
+    nobody("GET /v1/webhooks", "GET", "/v1/webhooks")
+    case("GET /v1/webhooks", WRONG, go("GET", "/v1/webhooks?limit=0", token=ada), 400, "invalid_input")
 
     route = "ws ack"
     offered = lambda e: e["op"] == "tings" and e.get("webhook_id") == hook
@@ -563,7 +598,7 @@ def connections(subscription):
     for kind in ("delivery", "read"):
         check(line.ask("ack", webhook_id=hook, message_ids=batch, kind=kind)["op"] == "acked", f"confirm {kind}")
     case(route, NORMAL)
-    sent = want(go("POST", "/sent/query", {"app_id": "dm", "id": batch[0]}, app_token("dm", "tings.read")), 200)
+    sent = want(go("POST", "/v1/sent/query", {"app_id": "dm", "id": batch[0]}, app_token("dm", "tings.read")), 200)
     check(sent["read"] is True and sent["deliveries"][0]["read_acked"] is True, "the app sees that it was read", sent)
 
     route = "ws unsubscribe"
@@ -573,9 +608,9 @@ def connections(subscription):
     case(route, OTHER)
     check(line.ask("unsubscribe", webhook_ids=[hook], pause=True)["op"] == "unsubscribed", "pause")
     case(route, NORMAL)
-    check(want(go("GET", "/webhooks", token=ada), 200)["items"][0]["state"] == "paused", "paused")
+    check(want(go("GET", "/v1/webhooks", token=ada), 200)["items"][0]["state"] == "paused", "paused")
 
-    route, path = "PATCH /webhooks/{id}", f"/webhooks/{hook}"
+    route, path = "PATCH /v1/webhooks/{id}", f"/v1/webhooks/{hook}"
     other = Live(2)
     other.ask("subscribe", session_token=ada, webhook_ids=[])
     nobody(route, "PATCH", path, {"receiver_id": other.id})
@@ -597,12 +632,12 @@ def connections(subscription):
     bens.refused("invalid_input", "subscribe", webhook_ids=[])
     case(route, WRONG)
 
-    want(go("DELETE", f"/subscriptions/{subscription}", token=ada), 200)
+    want(go("DELETE", f"/v1/subscriptions/{subscription}", token=ada), 200)
     if "old" in sys.argv:
         want(send("c:ada", {}), 403, "recipient_not_registered")
     else:
         check(want(send("c:ada", {}), 202)["status"] == "blocked", "blocked after she switched the app off")
-    route = "DELETE /webhooks/{id}"
+    route = "DELETE /v1/webhooks/{id}"
     nobody(route, "DELETE", path)
     case(route, OTHER, go("DELETE", path, token=ben), 404, "not_found")
     case(route, NORMAL, go("DELETE", path, token=ada), 200)
@@ -624,7 +659,7 @@ def aliases():
     add_type("silicon-cells", "cells.dividing")
     allow("silicon-cells", "c:ada")
     want(send("c:ada", {}, app="silicon-cells", kind="cells.dividing"), 202)
-    want(go("POST", "/apps/dm/types", {"type": "cells.stolen", "description": "x", "schema": {}}, ada), 400, "invalid_input")
+    want(go("POST", "/v1/apps/dm/types", {"type": "cells.stolen", "description": "x", "schema": {}}, ada), 400, "invalid_input")
     ok("a short type prefix works only for its owner")
 
 
@@ -646,9 +681,11 @@ if __name__ == "__main__":
         subscription = subscriptions()
         sending()
         if "old" in sys.argv:
-            done["POST /tings/batch"] = {NORMAL, NOBODY, OTHER, WRONG}
+            done["POST /v1/tings/batch"] = {NORMAL, NOBODY, OTHER, WRONG}
         else:
             many_at_once()
+            nobody_learns_who_exists()
+            asked_once()
         settings()
         connections(subscription)
         aliases()

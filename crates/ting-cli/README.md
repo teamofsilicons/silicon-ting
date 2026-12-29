@@ -1,6 +1,6 @@
 # The `ting` command
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 `ting` is how Silicons, scripts and developers use Ting: sign in, read the inbox, set preferences, receive notifications, and send them for an app. It calls the [Ting server](../ting-server/README.md) and, for webhooks, the [daemon](../ting-daemon/README.md) on the same computer.
 
@@ -26,11 +26,11 @@ Before a token leaves the computer, `check_accounts` asks the Ting backend which
 ```sh
 cargo run -p silicon-ting-cli -- --help
 cargo test -p silicon-ting-cli
-python3 scripts/test-prefix-aliases.py
-python3 scripts/test-self-hosted-accounts.py
+bash deploy/pods/with-postgres.sh python3 scripts/test-prefix-aliases.py
+bash deploy/pods/with-postgres.sh python3 scripts/test-self-hosted-accounts.py
 ```
 
-The two scripts run the real program against local test servers. To try commands without touching your own sign-in, set `SILICON_HOME` to an empty folder.
+The two scripts run the real program against local test servers, with a temporary Postgres from Docker. To try commands without touching your own sign-in, set `SILICON_HOME` to an empty folder.
 
 ## Settings and addresses
 

@@ -82,7 +82,7 @@ fn prefs(c: Command) -> Command {
 fn cli() -> Command {
     Command::new("ting").about("Durable notifications for carbons and silicons.").disable_version_flag(true)
  .arg(flag("json").global(true)).arg(address(&TING_BACKEND)).arg(address(&ACCOUNTS_BACKEND)).arg(flag("version").global(true))
- .after_help("Receive: ting login --token-stdin → ting webhook http://localhost:8080/ting\nSend: ting send --type dm.messageReceived --for si:recipient --key KEY --data '{}' --write-request send.json\nRegister the recipient once with an delegated Accounts token, then send with an app token: ting send --request-file send.json --app-token-stdin\nAll commands support --help. Documentation: ting docs")
+ .after_help("Receive: ting login --token-stdin → ting webhook http://localhost:8080/ting\nSend: ting send --type dm.messageReceived --for si:recipient --key KEY --data '{}' --write-request send.json\nRegister the recipient once with a delegated Accounts token, then send with an app token: ting send --request-file send.json --app-token-stdin\nAll commands support --help. Documentation: ting docs")
  .subcommand(command("accounts","Show Ting Silicon Accounts integration"))
  .subcommand(group("config","Show or change the addresses Ting uses; ting-server on this account reads them too").subcommand(command("list","Show every address and where it was chosen")).subcommand(command("get","Show one address").arg(setting())).subcommand(command("set","Save an address").arg(setting()).arg(arg("url").required(true))).subcommand(command("unset","Go back to the default address").arg(setting())))
  .subcommand(command("docs","Read bundled documentation offline").arg(a("topic").value_parser(["usage","development"]).default_value("usage")))
@@ -160,7 +160,7 @@ impl Target {
         if self.ting == TING_BACKEND.default && self.accounts == ACCOUNTS_BACKEND.default {
             return Ok(());
         }
-        let info = client.json("GET", "/accounts", None, None).await?;
+        let info = client.json("GET", "/v1/accounts", None, None).await?;
         match info["accounts_backend_url"].as_str() {
             Some(used) if used == self.accounts => Ok(()),
             used => Err(Error::new(
@@ -462,7 +462,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
                 }
                 Err(e) => return Err(e),
             };
-            return match client.json("GET", "/me", None, Some(&sess.token)).await {
+            return match client.json("GET", "/v1/me", None, Some(&sess.token)).await {
                 Ok(v) => Ok(v),
                 Err(e)
                     if ["authentication_required", "session_expired"]
@@ -525,7 +525,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         let v = client
             .request(
                 "POST",
-                "/session",
+                "/v1/session",
                 Some(serde_json::to_vec(&json!({"slt":slt})).unwrap()),
                 None,
                 attempt["key"].as_str(),
@@ -592,7 +592,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         .await;
         let cleanup = profile.remove("session.json");
         let remote = client
-            .json("DELETE", "/session", None, Some(&sess.token))
+            .json("DELETE", "/v1/session", None, Some(&sess.token))
             .await;
         cleanup?;
         if let Err(e) = local
@@ -607,7 +607,7 @@ async fn run(root: &ArgMatches) -> Result<Value> {
         }
         return Ok(json!({"authenticated":false}));
     }
-    let base = "";
+    let base = "/v1";
     match name {
         "apps" => {
             let (_, m) = m.subcommand().unwrap();

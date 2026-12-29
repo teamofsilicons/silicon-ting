@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    sign_in_tests::SignIns,
     testing::TestDatabase,
     upstream_tests::{Script, play},
 };
@@ -11,6 +12,8 @@ use ting_client::{
 
 pub const ALICE: &str = "00000000-0000-4000-8000-000000000001";
 pub const BOB: &str = "00000000-0000-4000-8000-000000000002";
+/// No account has this one, nor the handle c:nobody.
+const NOBODY: &str = "00000000-0000-4000-8000-000000000003";
 
 fn account(id: &str) -> Value {
     if id == BOB || id == "c:bob" {
@@ -39,8 +42,11 @@ pub struct Server {
     accounts: tokio::task::JoinHandle<()>,
     /// How often Accounts was asked to exchange a login token.
     pub logins: Arc<AtomicUsize>,
+    /// How often Accounts was asked who an account is.
+    pub lookups: Arc<AtomicUsize>,
     /// Lets Accounts break a connection or refuse.
     pub script: Arc<Script>,
+    pub sign_ins: Arc<SignIns>,
     pub database: TestDatabase,
 }
 impl std::ops::Deref for Server {
@@ -69,16 +75,32 @@ impl Server {
         let accounts_url = format!("http://{}", accounts.local_addr().unwrap());
         let logins = Arc::new(AtomicUsize::new(0));
         let counted = logins.clone();
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let looked = lookups.clone();
+        let lookup = get(move |Path(id): Path<String>| {
+            looked.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if id == NOBODY || id == "c:nobody" {
+                    response(404, json!({"error": "account_not_found"}))
+                } else {
+                    response(200, account(&id))
+                }
+            }
+        });
         let script = Arc::new(Script::default());
+        let sign_ins = Arc::new(SignIns::default());
         let accounts_router = Router::new().route("/.well-known/openid-configuration", get(|| async {
             Json(json!({"issuer": "https://accounts.company.test",
                 "authorization_endpoint": "https://accounts.company.test/authorize?tenant=one"}))
         }))
         .route(
-            "/proofs/verify",
+            "/v1/proofs/verify",
             axum::routing::post(|Json(body): Json<Value>| async move {
                 if body["proof_token"] == "sap_slow" {
                     tokio::time::sleep(Duration::from_secs(11)).await;
+                }
+                if body["proof_token"] == "sap_refused" {
+                    return Json(json!({"valid": false}));
                 }
                 Json(json!({
                     "valid": true, "kind": if body["proof_token"] == "sap_user" { "user_verification" } else { "app_verification" },
@@ -88,21 +110,18 @@ impl Server {
                 }))
             }),
         )
-        .route("/oauth/token", axum::routing::post(move || {
+        .route("/v1/oauth/token", axum::routing::post(move || {
             counted.fetch_add(1, Ordering::SeqCst);
             async {
                 Json(json!({"account": account(ALICE), "refresh_token": "sar_test",
                     "refresh_token_expires_at": (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()}))
             }
         }))
-        .route("/oauth/introspect", axum::routing::post(|| async {
-            Json(json!({"active": true, "sub": ALICE, "aud": "ting", "kind": "carbon",
-                "token_type": "refresh_token", "exp": store::now() + 3600, "id": "c:alice"}))
-        }))
-        .route("/accounts/{id}", get(|Path(id): Path<String>| async move { Json(account(&id)) }))
-        .route("/accounts/by-id/{id}", get(|Path(id): Path<String>| async move { Json(account(&id)) }))
+        .merge(sign_ins.routes())
+        .route("/v1/accounts/{id}", lookup.clone())
+        .route("/v1/accounts/by-id/{id}", lookup)
         // Also stands in for Silicon Apps, when a test sets its address to this one.
-        .route("/apps", get(|| async { Json(json!({"items": [], "total": 0})) }))
+        .route("/v1/apps", get(|| async { Json(json!({"items": [], "total": 0})) }))
         .layer(middleware::from_fn_with_state(script.clone(), play));
         let accounts_task =
             tokio::spawn(async move { axum::serve(accounts, accounts_router).await.unwrap() });
@@ -122,6 +141,7 @@ impl Server {
             docs_url: "https://example.com/docs".into(),
             rust_package: "silicon-ting-client".into(),
             drain: Duration::ZERO,
+            remember_sign_ins: REMEMBER_SIGN_INS,
         };
         change(&mut config);
         let database = TestDatabase::new(&config.type_prefix_aliases).await;
@@ -137,7 +157,9 @@ impl Server {
             node: Node::start(app, listener),
             accounts: accounts_task,
             logins,
+            lookups,
             script,
+            sign_ins,
             database,
         }
     }
@@ -170,7 +192,7 @@ impl Node {
         self.client
             .json(
                 "POST",
-                "/tings",
+                "/v1/tings",
                 Some(json!({
                     "type": "demo.finished", "session_id": session_id, "key": key, "data": data
                 })),
@@ -184,7 +206,7 @@ impl Node {
             .client
             .request(
                 "POST",
-                "/session",
+                "/v1/session",
                 Some(br#"{"slt":"slt_test"}"#.to_vec()),
                 None,
                 Some("test-login-operation"),
@@ -258,7 +280,7 @@ async fn anonymous_sessions_receive_only_registered_apps_and_disappear_on_discon
 async fn public_schemas_are_enforced_before_acceptance() {
     let server = Server::start().await;
     let public = reqwest::Client::new()
-        .get(format!("{}/apps/demo/types", server.client.origin))
+        .get(format!("{}/v1/apps/demo/types", server.client.origin))
         .header("Origin", "https://another-app.example")
         .send()
         .await
@@ -271,7 +293,7 @@ async fn public_schemas_are_enforced_before_acceptance() {
             .contains_key("access-control-allow-credentials")
     );
     let private = reqwest::Client::new()
-        .get(format!("{}/preferences", server.client.origin))
+        .get(format!("{}/v1/preferences", server.client.origin))
         .header("Origin", "https://another-app.example")
         .send()
         .await
@@ -279,7 +301,7 @@ async fn public_schemas_are_enforced_before_acceptance() {
     assert_eq!(private.status(), StatusCode::FORBIDDEN);
     let catalog = server
         .client
-        .json("GET", "/apps/demo/types", None, None)
+        .json("GET", "/v1/apps/demo/types", None, None)
         .await
         .unwrap();
     assert_eq!(catalog["items"][0]["type"], "demo.finished");
@@ -299,7 +321,7 @@ async fn public_schemas_are_enforced_before_acceptance() {
             .is_ok()
     );
     // Type ownership is checked against the verified app even for anonymous targets.
-    let rejected = server.client.json("POST", "/tings", Some(json!({
+    let rejected = server.client.json("POST", "/v1/tings", Some(json!({
         "type": "someoneelse.finished", "session_id": socket.session_id(), "key": "wrong-app", "data": {}
     })), Some("sap_test_only")).await;
     assert!(rejected.is_err());
@@ -324,6 +346,178 @@ async fn heartbeat_continues_while_accounts_verification_is_slow() {
     assert!(socket.is_connected());
 }
 
+/// The status and the body of an answer to this request.
+async fn ask(server: &Server, path: &str, body: &Value, proof: Option<&str>) -> (u16, Value) {
+    let mut request = reqwest::Client::new()
+        .post(format!("{}{path}", server.client.origin))
+        .json(body);
+    if let Some(proof) = proof {
+        request = request.bearer_auth(proof);
+    }
+    let answer = request.send().await.unwrap();
+    (answer.status().as_u16(), answer.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn without_a_valid_proof_no_account_is_looked_up_and_none_is_revealed() {
+    let server = Server::start().await;
+    let named = |path: &str, name: &str| match path {
+        "/v1/tings" | "/v1/tings/batch" => {
+            let ting = json!({"type": "demo.finished", "for": name, "from": name, "key": "k", "data": {"task": "t"}});
+            if path == "/v1/tings" {
+                ting
+            } else {
+                json!({"tings": [ting]})
+            }
+        }
+        _ => json!({"app_id": "demo", "for": name}),
+    };
+    for path in [
+        "/v1/tings",
+        "/v1/tings/batch",
+        "/v1/subscriptions",
+        "/v1/subscriptions/query",
+        "/v1/subscriptions/revoke",
+        "/v1/sent/query",
+        "/v1/sent/read",
+    ] {
+        // A proof that is good, but of the other kind.
+        let other_kind = if path == "/v1/subscriptions" {
+            "sap_test_only"
+        } else {
+            "sap_user"
+        };
+        for proof in [
+            None,
+            Some("nonsense"),
+            Some("ting_session"),
+            Some("sap_refused"),
+            Some(other_kind),
+        ] {
+            let known = ask(&server, path, &named(path, "c:bob"), proof).await;
+            assert_eq!(known.0, 403, "{path} {proof:?}");
+            for name in [BOB, "c:nobody", NOBODY] {
+                let answer = ask(&server, path, &named(path, name), proof).await;
+                assert_eq!(answer, known, "{path} {proof:?} {name}");
+            }
+        }
+    }
+    // Good proofs that do not name the action, or belong to another app than the body says.
+    for (path, body) in [
+        ("/v1/sent/query", json!({"app_id": "demo"})),
+        ("/v1/tings", json!({"type": "other.finished"})),
+        ("/v1/tings", json!({"app_id": "other"})),
+    ] {
+        let mut answers = vec![];
+        for name in ["c:bob", "c:nobody"] {
+            let mut body = body.clone();
+            body["for"] = name.into();
+            answers.push(ask(&server, path, &body, Some("sap_test_only")).await);
+        }
+        assert_eq!(answers[0].0, 403, "{path} {body}");
+        assert_eq!(answers[0], answers[1], "{path} {body}");
+    }
+    // The same on a live connection, which needs no sign-in.
+    let mut socket = WebSocket::connect(&server.client).await.unwrap();
+    for name in ["c:bob", "c:nobody"] {
+        let body = serde_json::to_vec(&named("/v1/tings", name)).unwrap();
+        let send = ting_client::Prepared::new(ting_client::ProofOperation::Send, body).unwrap();
+        let refused = socket.send(&send, "sap_refused").await.unwrap_err();
+        assert_eq!(refused.code, "permission_denied");
+    }
+    assert_eq!(server.lookups.load(Ordering::SeqCst), 0);
+
+    // With a good proof the answers say what is wrong with the account.
+    for (name, status, code) in [
+        ("c:bob", 403, "recipient_not_registered"),
+        ("c:nobody", 404, "not_found"),
+    ] {
+        let body = named("/v1/tings", name);
+        let (got, answer) = ask(&server, "/v1/tings", &body, Some("sap_test_only")).await;
+        assert_eq!((got, &answer["error"]["code"]), (status, &json!(code)));
+    }
+    assert_eq!(server.lookups.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn one_request_asks_about_the_same_person_once() {
+    let server = Server::start().await;
+    let token = server.login().await;
+    let subscribe = |name: &str| json!({"app_id": "demo", "for": name});
+    let ting = |to: &str, from: &str| json!({"type": "demo.finished", "for": to, "from": from, "key": uuid::Uuid::new_v4(), "data": {"task": "t"}});
+    for (path, body, proof, status, lookups) in [
+        // The proof names its person.
+        (
+            "/v1/subscriptions",
+            subscribe("c:alice"),
+            "sap_user",
+            201,
+            0,
+        ),
+        ("/v1/subscriptions", subscribe(ALICE), "sap_user", 200, 0),
+        ("/v1/subscriptions", subscribe("c:bob"), "sap_user", 403, 1),
+        (
+            "/v1/subscriptions",
+            subscribe("c:nobody"),
+            "sap_user",
+            404,
+            1,
+        ),
+        (
+            "/v1/tings",
+            ting("c:alice", "c:alice"),
+            "sap_test_only",
+            202,
+            1,
+        ),
+        ("/v1/tings", ting("c:alice", ALICE), "sap_test_only", 202, 1),
+        (
+            "/v1/tings",
+            ting("c:alice", "c:bob"),
+            "sap_test_only",
+            202,
+            2,
+        ),
+        (
+            "/v1/tings",
+            ting("c:alice", "c:nobody"),
+            "sap_test_only",
+            404,
+            2,
+        ),
+    ] {
+        server.lookups.store(0, Ordering::SeqCst);
+        let answer = ask(&server, path, &body, Some(proof)).await;
+        assert_eq!(answer.0, status, "{path} {body} {answer:?}");
+        assert_eq!(
+            server.lookups.load(Ordering::SeqCst),
+            lookups,
+            "{path} {body}"
+        );
+    }
+    // The sign-in names its person too.
+    for (name, status, lookups) in [
+        ("c:alice", 200, 0),
+        (ALICE, 200, 0),
+        ("c:bob", 404, 1),
+        ("c:nobody", 404, 1),
+        ("alice", 400, 0),
+    ] {
+        server.lookups.store(0, Ordering::SeqCst);
+        let answer = reqwest::Client::new()
+            .get(format!(
+                "{}/v1/subscriptions?for={name}",
+                server.client.origin
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{name}");
+        assert_eq!(server.lookups.load(Ordering::SeqCst), lookups, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
     let server = Server::start().await;
@@ -332,7 +526,7 @@ async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
         .client
         .json(
             "POST",
-            "/subscriptions",
+            "/v1/subscriptions",
             Some(json!({"app_id": "demo"})),
             Some("sap_user"),
         )
@@ -345,11 +539,11 @@ async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
     second.register(&[], Some(&token)).await.unwrap();
     let sessions = server
         .client
-        .json("GET", "/sessions", None, Some(&token))
+        .json("GET", "/v1/sessions", None, Some(&token))
         .await
         .unwrap();
     assert_eq!(sessions["items"].as_array().unwrap().len(), 2);
-    let all = server.client.json("POST", "/tings", Some(json!({
+    let all = server.client.json("POST", "/v1/tings", Some(json!({
         "type": "demo.finished", "for": "c:alice", "key": "all", "data": {"task": "everywhere"}
     })), Some("sap_test_only")).await.unwrap();
     for socket in [&mut first, &mut second] {
@@ -374,7 +568,7 @@ async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
             .await
             .is_err()
     );
-    let wrong_session = server.client.json("POST", "/tings", Some(json!({
+    let wrong_session = server.client.json("POST", "/v1/tings", Some(json!({
         "type": "demo.finished", "for": "c:alice", "session_id": unrelated.session_id(), "key": "wrong-session", "data": {"task": "no"}
     })), Some("sap_test_only")).await.unwrap_err();
     assert_eq!(wrong_session.code, "session_gone");
@@ -383,19 +577,19 @@ async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
         .client
         .json(
             "PUT",
-            "/preferences",
+            "/v1/preferences",
             Some(json!({"from": "c:bob", "mode": "blocked"})),
             Some(&token),
         )
         .await
         .unwrap();
-    let blocked = server.client.json("POST", "/tings", Some(json!({
+    let blocked = server.client.json("POST", "/v1/tings", Some(json!({
         "type": "demo.finished", "for": "c:alice", "from": "c:bob", "key": "blocked", "data": {"task": "no"}
     })), Some("sap_test_only")).await.unwrap();
     assert_eq!(blocked["status"], "blocked");
     let inbox = server
         .client
-        .json("GET", "/inbox", None, Some(&token))
+        .json("GET", "/v1/inbox", None, Some(&token))
         .await
         .unwrap();
     assert_eq!(inbox["items"].as_array().unwrap().len(), 2);
@@ -403,7 +597,7 @@ async fn identity_sessions_fan_out_target_and_honor_sender_blocks() {
         .client
         .json(
             "PUT",
-            "/silent-schedule",
+            "/v1/silent-schedule",
             Some(json!({"enabled":false,"time":"18:30","timezone":"Asia/Kolkata"})),
             Some(&token),
         )
@@ -418,7 +612,7 @@ async fn timezone_detection_initializes_midnight_without_overwriting_saved_choic
     let server = Server::start().await;
     let http = reqwest::Client::new();
     let login: Value = http
-        .post(format!("{}/session", server.client.origin))
+        .post(format!("{}/v1/session", server.client.origin))
         .header("Idempotency-Key", "timezone-login-operation")
         .json(&json!({"slt":"slt_timezone"}))
         .send()
@@ -428,7 +622,7 @@ async fn timezone_detection_initializes_midnight_without_overwriting_saved_choic
         .await
         .unwrap();
     let token = login["session_token"].as_str().unwrap();
-    let path = format!("{}/silent-schedule", server.client.origin);
+    let path = format!("{}/v1/silent-schedule", server.client.origin);
     let fallback: Value = http
         .get(&path)
         .bearer_auth(token)
@@ -493,7 +687,7 @@ async fn browser_sign_in_uses_the_published_page_and_returns_to_the_site() {
         ("next=/preferences".into(), format!("{PAGES}/preferences")),
     ] {
         let login = http
-            .get(format!("{}/session/login?{query}", server.client.origin))
+            .get(format!("{}/v1/session/login?{query}", server.client.origin))
             .send()
             .await
             .unwrap();
@@ -507,12 +701,12 @@ async fn browser_sign_in_uses_the_published_page_and_returns_to_the_site() {
         );
         assert_eq!(
             sent["redirect_uri"],
-            format!("{}/session/callback", server.client.origin)
+            format!("{}/v1/session/callback", server.client.origin)
         );
         let state = &sent["state"];
         let callback = http
             .get(format!(
-                "{}/session/callback?code=code-{state}&state={state}",
+                "{}/v1/session/callback?code=code-{state}&state={state}",
                 server.client.origin
             ))
             .header("Cookie", format!("ting_login={state}"))
@@ -537,7 +731,7 @@ async fn browser_sign_in_uses_the_published_page_and_returns_to_the_site() {
             ("https://ting.company.test.example", StatusCode::FORBIDDEN),
         ] {
             let me = http
-                .get(format!("{}/me", server.client.origin))
+                .get(format!("{}/v1/me", server.client.origin))
                 .header("Cookie", cookie)
                 .header("Origin", origin)
                 .send()
