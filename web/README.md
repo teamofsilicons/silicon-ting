@@ -64,7 +64,7 @@ Nothing that matters is in the browser: the sign-in is in a cookie that page cod
 
 ## Things that surprise people
 
-- A merge to `main` does not publish the website. Vercel builds `main`, and the finished build waits as "Staged" until somebody promotes it. The backend is deployed separately, and first.
+- A merge to `main` publishes the website together with the backend: first the backend, then the branch `website`, which Vercel builds and puts live. If the backend fails its 15-minute watch, both come back. Nobody pushes to `website` by hand.
 - In Vercel, the project's Root Directory must be `web`.
 - `/v1` on the website's address does not exist. Only the backend has it.
 - `public/install.*` and the files in `public/docs/`, apart from `integration.md`, are copies of files in `scripts/` and `udd/`. Change the originals and copy them.
