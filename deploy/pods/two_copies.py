@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import ting_test
-from ting_test import (Balancer, Failed, Live, Receiver, add_type, allow, app_token, call, check, in_order, inbox, key, ok, send,
+from ting_test import (Balancer, Failed, Live, Receiver, add_type, allow, app_token, browser_login, call, check, in_order, inbox, key, ok, send,
                        sign_in, slt, stand_in, together, until, want)
 
 STATE = "/tmp/state.json"
@@ -48,14 +48,15 @@ def shared_records():
     check(sorted([a.status, b.status]) == [200, 201] and a["session_token"] == b["session_token"], "the same sign-in at both copies at once", f"{a}\n{b}")
     ok("the same sign-in at both copies at the same moment gives one session")
 
-    begin = call("GET", "/v1/session/login?next=/inbox", copy=1)
-    want(begin, 302)
-    state = begin.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    done = call("GET", f"/v1/session/callback?state={state}&code={slt('c:cleo')}", copy=2, headers={"Cookie": f"ting_login={state}"})
+    _, state, browser = browser_login("next=/inbox")
+    back = f"/v1/session/callback?state={state}&code={slt('c:cleo')}"
+    done = call("GET", back, copy=2, headers=browser)
     want(done, 303)
     cookie = next(v for k, v in done.headers.items() if k.lower() == "set-cookie" and v.startswith("ting_session=")).split(";")[0]
     want(call("GET", "/v1/me", copy=1, headers={"Cookie": cookie}), 200)
-    ok("a browser sign-in can begin at copy 1 and end at copy 2")
+    again = want(call("GET", back, copy=1, headers=browser), 303)
+    check(again.headers["Location"] == done.headers["Location"] and "Set-Cookie" not in again.headers, "a finished sign-in only leads to the page", dict(again.headers))
+    ok("a browser sign-in can begin at copy 1 and end at copy 2, once")
 
     add_type("dm", "dm.messageReceived", copy=1)
     check(any(t["type"] == "dm.messageReceived" for t in want(call("GET", "/v1/apps/dm/types", copy=2), 200)["items"]), "the type at copy 2")

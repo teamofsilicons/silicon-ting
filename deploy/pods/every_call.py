@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-from ting_test import Failed, Live, add_type, allow, app_token, call, check, failures, inbox, key, ok, send, sign_in, slt, stand_in, uid, until, want
+from ting_test import Failed, Live, add_type, allow, app_token, browser_login, call, check, failures, inbox, key, ok, send, sign_in, slt, stand_in, uid, until, want
 
 NORMAL, NOBODY, OTHER, WRONG = "normal", "without a sign-in", "somebody else", "wrong input"
 PUBLIC = {NOBODY: "open to everybody", OTHER: "open to everybody"}
@@ -143,20 +143,19 @@ def signing_in():
     want(go("GET", "/v1/me", token=mine), 401, "session_expired")
     case("DELETE /v1/session", NOBODY, go("DELETE", "/v1/session"), 401, "authentication_required")
 
-    begin = case("GET /v1/session/login", NORMAL, go("GET", "/v1/session/login?next=/inbox"), 302)
+    begin, state, cookie = browser_login("next=/inbox")
+    case("GET /v1/session/login", NORMAL, begin, 302)
     check(begin.headers["Location"].startswith("https://accounts.teamofsilicons.com/authorize?") and "code_challenge=" in begin.headers["Location"],
           "the way to the sign-in page", begin.headers["Location"])
     case("GET /v1/session/login", WRONG, go("GET", "/v1/session/login?next=https://evil.example"), 400, "invalid_input")
     want(go("GET", "/v1/session/login?popup_nonce=short"), 400, "invalid_input")
-    state = begin.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    path, cookie = f"/v1/session/callback?state={state}&code=", {"Cookie": f"ting_login={state}"}
+    path = f"/v1/session/callback?state={state}&code="
     case("GET /v1/session/callback", NOBODY, go("GET", path + slt("c:ada")), 400, "invalid_input")
     back = case("GET /v1/session/callback", NORMAL, go("GET", path + slt("c:ada"), headers=cookie), 303)
     check(back.headers["Location"] == SITE + "/inbox", "back to the page", back.headers["Location"])
     case("GET /v1/session/callback", WRONG, go("GET", "/v1/session/callback?state=x", headers=cookie), 400, "invalid_input")
-    popup = go("GET", "/v1/session/login?popup_nonce=" + "ab" * 32)
-    state = popup.headers["Set-Cookie"].split(";")[0].split("=")[1]
-    page = want(go("GET", f"/v1/session/callback?state={state}&code={slt('c:ada')}", headers={"Cookie": f"ting_login={state}"}), 303)
+    _, state, cookie = browser_login("popup_nonce=" + "ab" * 32, copy=2)
+    page = want(go("GET", f"/v1/session/callback?state={state}&code={slt('c:ada')}", headers=cookie), 303)
     check("ab" * 32 in page.headers["Location"], "the popup's answer", page.headers["Location"])
     ok("sign-in, repeated sign-in, browser sign-in, popup and sign-out")
 

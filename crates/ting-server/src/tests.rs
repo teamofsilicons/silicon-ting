@@ -704,12 +704,13 @@ async fn browser_sign_in_uses_the_published_page_and_returns_to_the_site() {
             format!("{}/v1/session/callback", server.client.origin)
         );
         let state = &sent["state"];
+        let browser = login.headers()["set-cookie"].to_str().unwrap();
         let callback = http
             .get(format!(
                 "{}/v1/session/callback?code=code-{state}&state={state}",
                 server.client.origin
             ))
-            .header("Cookie", format!("ting_login={state}"))
+            .header("Cookie", browser.split(';').next().unwrap())
             .send()
             .await
             .unwrap();

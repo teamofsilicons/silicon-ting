@@ -10,6 +10,7 @@ import struct
 import threading
 import time
 import traceback
+import urllib.parse
 import uuid
 
 PEOPLE = ["c:ada", "c:ben", "c:cleo", "c:dan", "c:eve", "c:finn", "c:gone", "si:scout", "si:otto", "si:pia"]
@@ -28,6 +29,14 @@ def made_up(prefix, **claims):
 
 def slt(user, **more):
     return made_up("slt_", user=user, **more)
+
+
+def browser_login(query, copy=1):
+    """Starts a sign-in with a browser: the answer, the state in its address, and the browser's own cookie."""
+    begin = call("GET", f"/v1/session/login?{query}", copy=copy)
+    want(begin, 302)
+    state = urllib.parse.parse_qs(urllib.parse.urlsplit(begin.headers["Location"]).query)["state"][0]
+    return begin, state, {"Cookie": begin.headers["Set-Cookie"].split(";")[0]}
 
 
 def app_token(app, *scopes, user=None, **more):
