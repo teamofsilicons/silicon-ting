@@ -1,6 +1,6 @@
 [package]
 name = "silicon-ting-daemon"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "One durable Ting receiver daemon per system"
 license = "MIT"
@@ -12,7 +12,7 @@ exclude = ["README.md"] # crates.io shows the README above
 name = "ting-daemon"
 path = "src/main.rs"
 [dependencies]
-silicon-ting-client = { path = "../ting-client", version = "0.4.0" }
+silicon-ting-client = { path = "../ting-client", version = "0.5.0" }
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"

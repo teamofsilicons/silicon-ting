@@ -80,6 +80,6 @@ Use `cargo check --workspace`, `cargo fmt --all --check`, and `npm run build` in
 
 ## Releases
 
-Current source version: `0.4.0`. [Release instructions](installers/RELEASING.md) cover the six native targets, crates.io, Silicon Apps and frontend. [Backend deployment](deploy/README.md) says how the backend goes live, and which addresses it needs.
+Current source version: `0.5.0`. [Release instructions](installers/RELEASING.md) cover the six native targets, crates.io, Silicon Apps and frontend. [Backend deployment](deploy/README.md) says how the backend goes live, and which addresses it needs.
 
 Silicon Apps validates `ting --help`, `ting accounts --json`, and `ting login status --json` in its target runners before a package can be released. Production releases install and update through `silicon-apps`.
