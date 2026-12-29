@@ -63,7 +63,7 @@ There is no OpenAPI file. [api.md](../../udd/api.md) is the full contract.
 | `GET /healthz`, `GET /health` | Says that the server runs, and its version |
 | `GET /readyz` | 200 if this copy reaches the database and is not stopping, otherwise 503 |
 | `GET /v1/accounts` | Public facts for clients, such as the app ID and which Accounts this server uses |
-| `GET /v1/session/login`, `GET /v1/session/callback` | Browser sign-in through Accounts |
+| `GET /v1/session/login`, `GET /v1/session/callback` | Browser sign-in through Accounts. Each one gives the session cookie once, only to the browser that started it |
 | `POST` or `DELETE /v1/session` | Sign in with a short-lived token, sign out |
 | `GET /v1/me` | Who is signed in |
 | `/v1/apps`, `/v1/apps/{app}/types` | Apps and their notification types. Reading the types is public |

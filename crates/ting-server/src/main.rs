@@ -6,6 +6,8 @@ mod db;
 #[macro_use]
 mod testing;
 mod auth;
+#[cfg(test)]
+mod browser_tests;
 mod copies;
 #[cfg(test)]
 mod copies_tests;
@@ -42,6 +44,7 @@ use std::{
     },
     time::Duration,
 };
+use subtle::ConstantTimeEq;
 use ting_client::endpoints::{
     ACCOUNTS_BACKEND, APPS_BACKEND, Endpoint, Saved, TING_BACKEND, TING_PAGES, refuse_removed_names,
 };
@@ -408,14 +411,16 @@ pub fn token(headers: &HeaderMap) -> Result<String> {
     }
     cookie(headers, "ting_session").ok_or_else(unauth)
 }
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
     headers
-        .get("cookie")?
-        .to_str()
-        .ok()?
-        .split(';')
-        .map(str::trim)
-        .find_map(|s| s.strip_prefix(&format!("{name}=")).map(String::from))
+        .get_all("cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='))
+}
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    cookies(headers).find_map(|(k, v)| (k == name).then(|| v.to_owned()))
 }
 fn unauth() -> Error {
     Error::new(
@@ -573,7 +578,7 @@ async fn http(
         ));
     }
     if path == "session/login" && method == Method::GET {
-        return browser_login(&app, &f).await;
+        return browser_login(&app, &headers, &f).await;
     }
     if path == "session/callback" && method == Method::GET {
         return browser_callback(&app, &headers, &f).await;
@@ -1147,6 +1152,26 @@ struct BrowserLoginAttempt {
     next: String,
     verifier: String,
     popup_nonce: Option<String>,
+    /// The digest of the secret in the cookie of the browser that started. Missing if the version
+    /// before this one started the sign-in.
+    #[serde(default)]
+    browser_hash: Option<String>,
+    #[serde(default)]
+    finished: bool,
+}
+/// How many unfinished sign-ins, one for each tab, a browser keeps.
+const MAX_LOGIN_COOKIES: usize = 3;
+/// Only this address can set a cookie with `__Host-`, not its sibling addresses.
+const LOGIN_COOKIE: &str = "__Host-ting_login_";
+/// Every sign-in has its own cookie, so that two tabs do not disturb each other.
+fn login_cookie_name(state: &str) -> String {
+    format!("{LOGIN_COOKIE}{}", &auth::hash(state.as_bytes())[..16])
+}
+fn login_cookie(name: &str, value: &str, seconds: u32) -> Result<HeaderValue> {
+    HeaderValue::from_str(&format!(
+        "{name}={value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={seconds}"
+    ))
+    .map_err(|_| Error::invalid("Invalid cookie."))
 }
 fn session_cookie(session: &Value) -> Result<HeaderValue> {
     let token = session["session_token"]
@@ -1160,7 +1185,7 @@ fn session_cookie(session: &Value) -> Result<HeaderValue> {
     HeaderValue::from_str(&format!("ting_session={token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={remaining}; Expires={}",expiry.with_timezone(&chrono::Utc).format("%a, %d %b %Y %H:%M:%S GMT")))
         .map_err(|_| Error::unavailable("Invalid session cookie."))
 }
-async fn browser_login(app: &App, f: &Value) -> Result<Response> {
+async fn browser_login(app: &App, h: &HeaderMap, f: &Value) -> Result<Response> {
     use base64::Engine;
     use sha2::Digest;
     v::fields(f, &["next", "identity_kind", "popup_nonce"], &[])?;
@@ -1181,10 +1206,14 @@ async fn browser_login(app: &App, f: &Value) -> Result<Response> {
     {
         return Err(Error::invalid("next must be a local absolute path."));
     }
+    // Unlike the state, this never stands in an address.
+    let browser = auth::secret();
     let attempt = BrowserLoginAttempt {
         next: next.into(),
         verifier: auth::secret(),
         popup_nonce: popup_nonce.map(str::to_owned),
+        browser_hash: Some(auth::hash(browser.as_bytes())),
+        finished: false,
     };
     let mut target = app.auth.sign_in_page().await?;
     let state = app
@@ -1208,13 +1237,19 @@ async fn browser_login(app: &App, f: &Value) -> Result<Response> {
         "Location",
         HeaderValue::from_str(target.as_str()).map_err(|_| Error::invalid("Invalid redirect."))?,
     );
-    r.headers_mut().insert(
+    r.headers_mut().append(
         "Set-Cookie",
-        HeaderValue::from_str(&format!(
-            "ting_login={state}; Path=/v1/session; HttpOnly; Secure; SameSite=Lax; Max-Age=600"
-        ))
-        .unwrap(),
+        login_cookie(&login_cookie_name(&state), &browser, 600)?,
     );
+    // Browsers send the oldest cookie first.
+    let waiting: Vec<&str> = cookies(h)
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with(LOGIN_COOKIE))
+        .collect();
+    for oldest in waiting.iter().rev().skip(MAX_LOGIN_COOKIES - 1) {
+        r.headers_mut()
+            .append("Set-Cookie", login_cookie(oldest, "", 0)?);
+    }
     r.headers_mut()
         .insert("Cache-Control", HeaderValue::from_static("no-store"));
     r.headers_mut()
@@ -1228,13 +1263,23 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
         &["state"],
     )?;
     let state = v::string(f, "state", 128)?;
-    if cookie(h, "ting_login").as_deref() != Some(state) {
+    let saved = app.store.read_login_attempt(&app.db, state).await?;
+    let attempt: BrowserLoginAttempt = serde_json::from_str(&saved)?;
+    // Reloaded or opened twice: whoever asks goes to the page with the cookies they already have.
+    if attempt.finished {
+        return signed_in_response(app, &attempt);
+    }
+    let name = login_cookie_name(state);
+    let browser = auth::hash(cookie(h, &name).unwrap_or_default().as_bytes());
+    let same_browser = attempt
+        .browser_hash
+        .as_ref()
+        .is_some_and(|expected| browser.as_bytes().ct_eq(expected.as_bytes()).into());
+    if !same_browser {
         return Err(Error::invalid(
-            "The sign-in state does not match this browser.",
+            "This browser did not start this sign-in, or started it before an update. Start sign-in again.",
         ));
     }
-    let attempt: BrowserLoginAttempt =
-        serde_json::from_str(&app.store.read_login_attempt(&app.db, state).await?)?;
     if f.get("error").is_some() {
         if let Some(nonce) = attempt.popup_nonce.as_deref() {
             return popup_login_response(app, nonce, false);
@@ -1252,24 +1297,35 @@ async fn browser_callback(app: &App, h: &HeaderMap, f: &Value) -> Result<Respons
             &attempt.verifier,
         )
         .await?;
-    let mut r = if let Some(nonce) = attempt.popup_nonce.as_deref() {
-        popup_login_response(app, nonce, true)?
-    } else {
-        let mut r = StatusCode::SEE_OTHER.into_response();
-        r.headers_mut().insert(
-            "Location",
-            HeaderValue::from_str(&format!("{}{}", app.config.frontend_origin, attempt.next))
-                .map_err(|_| Error::invalid("Invalid redirect."))?,
-        );
-        r
+    let finished = BrowserLoginAttempt {
+        verifier: String::new(),
+        finished: true,
+        ..attempt
     };
-    r.headers_mut()
-        .append("Set-Cookie", session_cookie(&session)?);
-    r.headers_mut().append(
-        "Set-Cookie",
-        HeaderValue::from_static(
-            "ting_login=; Path=/v1/session; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
-        ),
+    let mut r = signed_in_response(app, &finished)?;
+    // Only the first to get here hands out the session cookie.
+    if app
+        .store
+        .finish_login_attempt(&app.db, state, &saved, &serde_json::to_string(&finished)?)
+        .await?
+    {
+        r.headers_mut()
+            .append("Set-Cookie", session_cookie(&session)?);
+        r.headers_mut()
+            .append("Set-Cookie", login_cookie(&name, "", 0)?);
+    }
+    Ok(r)
+}
+/// Leads to the page where the sign-in began, without any cookie.
+fn signed_in_response(app: &App, attempt: &BrowserLoginAttempt) -> Result<Response> {
+    if let Some(nonce) = attempt.popup_nonce.as_deref() {
+        return popup_login_response(app, nonce, true);
+    }
+    let mut r = StatusCode::SEE_OTHER.into_response();
+    r.headers_mut().insert(
+        "Location",
+        HeaderValue::from_str(&format!("{}{}", app.config.frontend_origin, attempt.next))
+            .map_err(|_| Error::invalid("Invalid redirect."))?,
     );
     r.headers_mut()
         .insert("Cache-Control", HeaderValue::from_static("no-store"));

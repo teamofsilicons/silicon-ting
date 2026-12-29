@@ -2873,8 +2873,8 @@ impl Store {
         Ok(state)
     }
     pub async fn read_login_attempt(&self, db: &Db, state: &str) -> Result<String> {
-        // Keep the bounded attempt so a lost callback response can recover the
-        // original encrypted login receipt. Auth binds the state to one SLT hash.
+        // The attempt stays for its ten minutes: it says where a reloaded callback leads, and lets
+        // the browser try again if Accounts did not answer.
         let next: Option<String> = sqlx::query_scalar(concat!(
             "SELECT next FROM login_attempts WHERE id=$1 AND expires>",
             epoch!()
@@ -2882,7 +2882,23 @@ impl Store {
         .bind(state)
         .fetch_optional(db.pool())
         .await?;
-        next.ok_or_else(|| v_err("This browser login attempt has expired."))
+        next.ok_or_else(|| v_err("This browser login attempt has expired. Start sign-in again."))
+    }
+    /// Whether this call is the one that changed the attempt from `before` to `after`.
+    pub async fn finish_login_attempt(
+        &self,
+        db: &Db,
+        state: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<bool> {
+        let changed = sqlx::query("UPDATE login_attempts SET next=$3 WHERE id=$1 AND next=$2")
+            .bind(state)
+            .bind(before)
+            .bind(after)
+            .execute(db.pool())
+            .await?;
+        Ok(changed.rows_affected() == 1)
     }
 }
 fn v_err(s: &str) -> Error {

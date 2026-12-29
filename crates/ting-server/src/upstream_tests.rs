@@ -11,6 +11,8 @@ pub enum Trouble {
     Breaks,
     /// Says nothing for this long, and then breaks.
     BreaksAfter(Duration),
+    /// Does its work, and breaks before the answer.
+    LosesAnswer,
     Answers(StatusCode),
 }
 #[derive(Default)]
@@ -52,6 +54,10 @@ pub async fn play(State(script): State<Arc<Script>>, request: Request, next: Nex
         Some(Trouble::Breaks) => std::panic::resume_unwind(Box::new("the connection breaks")),
         Some(Trouble::BreaksAfter(time)) => {
             tokio::time::sleep(time).await;
+            std::panic::resume_unwind(Box::new("the connection breaks"))
+        }
+        Some(Trouble::LosesAnswer) => {
+            next.run(request).await;
             std::panic::resume_unwind(Box::new("the connection breaks"))
         }
         Some(Trouble::Answers(status)) => {
